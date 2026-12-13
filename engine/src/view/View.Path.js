@@ -47,7 +47,44 @@ Wick.View.Path = class extends Wick.View {
             return;
         }
 
-        this.importJSON(this.model.json);
+        var reimported = this.importJSON(this.model.json);
+
+        if (!reimported) return;
+
+        // Line Boil bookkeeping: remember which path this on screen geometry belongs to and whether
+        // it already has a boil baked in, so a new boil can replace the old one exactly
+        // (see Wick.Boiling.applyBoiledJSON) and so tool edits are saved without picking up the boil
+        // (see Wick.Boiling.mergeViewIntoSource).
+        var item = this._item;
+        if (item && item.data) {
+            // A fresh item was drawn from this path's own geometry, so there is no older geometry to
+            // remember for it (edits made while the path was boiled have already been merged into
+            // this.json, see Wick.Boiling.mergeViewIntoSource). An item that is kept while the path
+            // changes (see Wick.Path.setJSONPreservingView) remembers the drawing it was boiled from,
+            // and that drawing is what the next boil has to start from.
+            var sameItem = this._drawnFor === this.model && this._drawnJSON === this.json;
+
+            // What a path shows once it is loaded: the drawing it was boiled from (a loaded boil has
+            // no earlier geometry to remember, see Wick.Boiling.restoreView).
+            if (sameItem) {
+                this._pendingLoad = this._pendingLoad || false;
+            } else {
+                this._pendingLoad = false;
+                item.data.wickBoilBaked = this.model.isBoiled || null;
+                item.data.wickBoilSource = null;
+                item.data.wickBoilSourcePose = null;
+            }
+            item.data.wickBoiledFrom = (item.className === 'Path' || item.className === 'CompoundPath') ? this.model : null;
+            this._drawnFor = this.model;
+            this._drawnJSON = this.json;
+        }
+
+        // A deferred render replaces whatever was drawn while the path was loading with the geometry
+        // the path was boiled from (see Wick.Boiling.applyBoiledJSON).
+        if (this._pendingLoad && !this.model.needReimport) {
+            this._pendingLoad = false;
+            Wick.Boiling.restoreView(this.model);
+        }
 
         // Apply onion skin style if Needed
         // (This is done here in the Path code because we actually change the style of the path
@@ -67,14 +104,20 @@ Wick.View.Path = class extends Wick.View {
     /**
      * Import paper.js path data into this Wick Path, replacing the current path data if necessary.
      * Uses cached data otherwise.
+     * The passed in json is never stored, it is a copy of the path's source geometry (possibly
+     * deformed by the Line Boil) which the path model always keeps pristine.
      * @param {object} json - Data for the path created with paper.js exportJSON({asString:false})
+     * @returns {boolean} True if the view now holds up to date data, false otherwise.
      */
     importJSON (json) {
         // if(this.model.project && this.model.project.playing) return;
 
-        // Don't import the information if we don't need to...
-        if (this._item && !this.model.needReimport) {
-            return;
+        // Don't import the information if we don't need to.
+        // A view only holds up to date data if the item was created from this exact json: an item
+        // that was edited in place (see Wick.Path.setJSONPreservingView) is missing the exact
+        // values (paper.js rounds imported values), so it always has to be imported again.
+        if (this._item && !this.model.needReimport && this._itemJSON === json) {
+            return true;
         }
 
         // Imports rasters if this json is a raster item.
@@ -85,6 +128,7 @@ Wick.View.Path = class extends Wick.View {
         // Import JSON data into paper.js
         this._item = this.paper.importJSON(json);
         this._item.remove();
+        this._itemJSON = json;
 
         // Check if we need to recover the UUID from the paper path
         if(this._item.data.wickUUID) {
@@ -97,6 +141,7 @@ Wick.View.Path = class extends Wick.View {
         this._item.fontWeight = `${this.model.fontWeight} ${this.model.fontStyle}`;
 
         this.model.needReimport = false;
+        return true;
     }
 
     /**
@@ -116,7 +161,8 @@ Wick.View.Path = class extends Wick.View {
             item.fillColor = item.data.originalStyle.fillColor;
             item.strokeWidth = item.data.originalStyle.strokeWidth;
         }
-        return item.exportJSON({asString:false});
+        // Line Boil bookkeeping (see Wick.Boiling) is not part of the drawing.
+        return Wick.Boiling._stripBoilData(item.exportJSON({asString:false}));
     }
 
     /**

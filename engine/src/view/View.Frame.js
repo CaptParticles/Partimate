@@ -114,6 +114,10 @@ Wick.View.Frame = class extends Wick.View {
                     project: this.model.project,
                     json: pathJSON
                 });
+                // The Line Boil settings of an edited path must survive the edit.
+                if (originalWickPath && originalWickPath instanceof Wick.Path) {
+                    wickPath.boilSettings = originalWickPath.boilSettings;
+                }
                 this.model.addPath(wickPath);
                 wickPath.fontWeight = originalWickPath ? originalWickPath.fontWeight : 400;
                 wickPath.fontStyle = originalWickPath ? originalWickPath.fontStyle : 'normal';

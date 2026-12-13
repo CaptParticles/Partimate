@@ -61,6 +61,7 @@ gulp.task("default", function() {
       'src/History.js',
       'src/ObjectCache.js',
       'src/Transformation.js',
+      'src/Boiling.js',
       'src/ToolSettings.js',
       'src/ObjectCache.js',
       'src/Transformation.js',
