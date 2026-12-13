@@ -1302,7 +1302,6 @@ class Editor extends EditorCore {
                                                             getAllSoundAssets={this.getAllSoundAssets}
                                                             getAllSelectionAttributes={this.getAllSelectionAttributes}
                                                             setSelectionAttribute={this.setSelectionAttribute}
-                                                            boilSelection={this.boilSelection}
                                                             editorActions={this.actionMapInterface.editorActions}
                                                             selectionIsScriptable={this.selectionIsScriptable}
                                                             script={this.getSelectedObjectScript()}
@@ -1369,7 +1368,6 @@ class Editor extends EditorCore {
                                                         getAllSoundAssets={this.getAllSoundAssets}
                                                         getAllSelectionAttributes={this.getAllSelectionAttributes}
                                                         setSelectionAttribute={this.setSelectionAttribute}
-                                                        boilSelection={this.boilSelection}
                                                         editorActions={this.actionMapInterface.editorActions}
                                                         selectionIsScriptable={this.selectionIsScriptable}
                                                         script={this.getSelectedObjectScript()}

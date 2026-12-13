@@ -77,7 +77,6 @@ class MobileContainer extends Component {
                     getAllSoundAssets={props.getAllSoundAssets}
                     getAllSelectionAttributes={props.getAllSelectionAttributes}
                     setSelectionAttribute={props.setSelectionAttribute}
-                    boilSelection={props.boilSelection}
                     editorActions={props.editorActions}
 
                     selectionIsScriptable={props.selectionIsScriptable}

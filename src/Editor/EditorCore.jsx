@@ -484,21 +484,6 @@ class EditorCore extends Component {
     }
 
     /**
-     * Applies the Line Boil to the selected paths. This is what the "Boil!" button in the Inspector
-     * calls, and the only place in the editor where the Line Boil changes geometry.
-     * Boiling is a manual operation: it is never triggered by selecting, deselecting or rendering.
-     * @param {string} actionName Name of the action committed, to save to the history stack.
-     */
-    boilSelection = (actionName = "Line Boil") => {
-        let boiled = this.project.selection.boil(actionName);
-        if (boiled.length === 0) {
-            this.toast('Select a drawing to boil it.', 'warning');
-            return;
-        }
-        this.projectDidChange({ skipHistory: true, actionName });
-    }
-
-    /**
      * Determines if a given object is selected.
      * @param {object} object - Selection object to check if it is selected
      * @returns {boolean} - True if the object is selected, false otherwise

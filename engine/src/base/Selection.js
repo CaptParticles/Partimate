@@ -109,9 +109,6 @@ Wick.Selection = class extends Wick.Base {
             "singleFrameNumber",
             "isSynced",
             "isGraphic",
-            "boilSettings",
-            "boilAmount",
-            "boilSmoothing",
         ];
     }
 
@@ -911,106 +908,6 @@ Wick.Selection = class extends Wick.Base {
 
     set fullRotations (fullRotations) {
         return this._setSingleAttribute('fullRotations', fullRotations);
-    }
-
-    /* ----------------------------------------------------------------------------------- */
-    /* Line Boil                                                                           */
-    /* ----------------------------------------------------------------------------------- */
-
-    /**
-     * The Line Boil settings of the selection. When several paths with different settings are
-     * selected, the most common setting is reported.
-     * @type {object} {enabled, amount, smoothing}
-     */
-    get boilSettings () {
-        var paths = this.getSelectedObjects('Path');
-        if (paths.length === 0) {
-            var defaults = Wick.Boiling.DEFAULT_SETTINGS;
-            return { enabled: false, amount: defaults.amount, smoothing: defaults.smoothing };
-        }
-        return this._mostCommonPathSetting(path => path.boilSettings);
-    }
-
-    /**
-     * Set the full Line Boil settings of every selected path, in one undoable step.
-     * @param {object} boilSettings - {enabled, amount, smoothing}
-     */
-    set boilSettings (boilSettings) {
-        this.getSelectedObjects('Path').forEach(path => {
-            path.boilSettings = boilSettings;
-        });
-    }
-
-    /**
-     * True if the Line Boil is enabled on the selection.
-     * This is a setting: changing it never changes any geometry. The boil itself is applied by
-     * Wick.Selection.boil().
-     * @type {boolean}
-     */
-    get boiling () {
-        return this._mostCommonPathSetting(path => path.boiled);
-    }
-
-    /**
-     * How far the vector points of the selection are moved by the Line Boil. (0 - 10)
-     * @type {number}
-     */
-    get boilAmount () {
-        return this._mostCommonPathSetting(path => path.boilAmount);
-    }
-
-    set boilAmount (boilAmount) {
-        this._setSingleAttribute('boilAmount', boilAmount);
-    }
-
-    /**
-     * The smoothing of the Line Boil on the selection. (0 - 100, lower = more irregular)
-     * @type {number}
-     */
-    get boilSmoothing () {
-        return this._mostCommonPathSetting(path => path.boilSmoothing);
-    }
-
-    set boilSmoothing (boilSmoothing) {
-        this._setSingleAttribute('boilSmoothing', boilSmoothing);
-    }
-
-    /**
-     * Boil the selected paths, now.
-     *
-     * This is the only operation that changes geometry for the Line Boil: it is exactly what the
-     * "Boil!" button in the Inspector does. Selecting paths, changing settings and redrawing never
-     * boil anything.
-     * @param {string} [actionName] - Name of the undo step.
-     * @returns {Wick.Path[]} The paths that were boiled.
-     */
-    boil (actionName) {
-        return Wick.Path.boil(this.getSelectedObjects('Path'), actionName);
-    }
-
-    /**
-     * Returns the most common value of a per-path Line Boil setting in the selection.
-     * @param {function} getter - Called with each selected path.
-     */
-    _mostCommonPathSetting (getter) {
-        var paths = this.getSelectedObjects('Path');
-        if (paths.length === 0) return undefined;
-
-        var counts = {};
-        var values = {};
-        paths.forEach(path => {
-            var value = getter(path);
-            var key = JSON.stringify(value);
-            values[key] = value;
-            counts[key] = (counts[key] || 0) + 1;
-        });
-
-        var bestKey = null;
-        Object.keys(counts).forEach(key => {
-            if (bestKey === null || counts[key] > counts[bestKey]) bestKey = key;
-        });
-
-        return values[bestKey];
     }
 
     /**

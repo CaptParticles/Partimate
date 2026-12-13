@@ -31,7 +31,6 @@ import InspectorDualNumericInput from './InspectorRow/InspectorRowTypes/Inspecto
 import InspectorSelector from './InspectorRow/InspectorRowTypes/InspectorSelector';
 import InspectorColorNumericInput from './InspectorRow/InspectorRowTypes/InspectorColorNumericInput';
 import InspectorActionButton from './InspectorActionButton/InspectorActionButton';
-import ActionButton from 'Editor/Util/ActionButton/ActionButton';
 import InspectorImagePreview from './InspectorPreview/InspectorPreviewTypes/InspectorImagePreview';
 import InspectorSoundPreview from './InspectorPreview/InspectorPreviewTypes/InspectorSoundPreview';
 import InspectorScriptWindow from './InspectorScriptWindow/InspectorScriptWindow';
@@ -720,74 +719,6 @@ class Inspector extends Component {
     );
   }
 
-  /* ------------------------------------------------------------------------- */
-  /* Line Boil                                                                 */
-  /* ------------------------------------------------------------------------- */
-
-  /**
-   * Can the Line Boil be used on the current selection?
-   * (A Wick.Path selection is only "path" or "multipath" when it has vector geometry.)
-   * @returns {boolean} True if the Line Boil section should be displayed.
-   */
-  selectionHasLineBoil = () => {
-    let selectionType = this.props.getSelectionType();
-    return selectionType === 'path' || selectionType === 'multipath';
-  }
-
-  /**
-   * Renders the Line Boil section: the boil settings and the button that applies them.
-   * The settings never change any geometry by themselves; the boil is applied when "Boil!" is
-   * pressed, always calculated from the original (unboiled) geometry of each selected drawing.
-   */
-  renderLineBoil = () => {
-    let settings = this.getSelectionAttribute('boilSettings') || {};
-    let amount = settings.amount !== undefined ? settings.amount : this.getSelectionAttribute('boilAmount');
-    let smoothing = settings.smoothing !== undefined ? settings.smoothing : this.getSelectionAttribute('boilSmoothing');
-
-    return (
-      <div className="inspector-content" aria-label="Line Boil">
-        <div className="inspector-item">
-          <InspectorNumericSlider
-            tooltip="Amount"
-            val={amount}
-            onChange={(val) => this.setSelectionAttribute('boilAmount', val)}
-            divider={false}
-            inputProps={{min: 0, max: 10, step: 0.1}}
-            id="inspector-boil-amount" />
-        </div>
-        <div className="inspector-item">
-          <InspectorNumericSlider
-            tooltip="Smoothing"
-            val={smoothing}
-            onChange={(val) => this.setSelectionAttribute('boilSmoothing', val)}
-            divider={false}
-            inputProps={{min: 0, max: 100, step: 1}}
-            id="inspector-boil-smoothing" />
-        </div>
-        <div className="inspector-item">
-          <div className="inspector-button">
-            <ActionButton
-              color="dark-red"
-              id="inspector-button-boil"
-              className="inspector-boil-button"
-              text="Boil!"
-              buttonProps={{"aria-label": "Boil!", "id": "inspector-button-boil", "title": "Boil!"}}
-              action={this.boilSelection} />
-          </div>
-        </div>
-      </div>
-    );
-  }
-
-  /**
-   * Applies the Line Boil to the selection: one undoable action, one boil calculated from the
-   * original geometry of each selected drawing.
-   */
-  boilSelection = () => {
-    this.props.boilSelection('Line Boil: Boil!');
-  }
-
-
   // Selection contents and properties
 
   /**
@@ -921,12 +852,7 @@ class Inspector extends Component {
    * Renders the inspector view for all properties of a path selection.
    */
   renderPath = () => {
-    return (
-      <div>
-        {this.renderPathContent()}
-        {this.selectionHasLineBoil() && this.renderLineBoil()}
-      </div>
-    );
+    return ( this.renderPathContent() );
   }
 
   /**
@@ -970,13 +896,10 @@ class Inspector extends Component {
    */
   renderMultiPath = () => {
     return (
-      <div>
-        <div className="inspector-content">
-          {this.renderSelectionTransformProperties()}
-          {this.renderSelectionColor()}
-          {this.getSelectionAttribute('fontFamily') && this.renderFontContent()}
-        </div>
-        {this.selectionHasLineBoil() && this.renderLineBoil()}
+      <div className="inspector-content">
+        {this.renderSelectionTransformProperties()}
+        {this.renderSelectionColor()}
+        {this.getSelectionAttribute('fontFamily') && this.renderFontContent()}
       </div>
     );
   }
