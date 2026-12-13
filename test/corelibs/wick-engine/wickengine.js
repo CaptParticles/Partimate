@@ -1,5 +1,5 @@
 /*Wick Engine https://github.com/Wicklets/wick-engine*/
-var WICK_ENGINE_BUILD_VERSION = "2026.11.13.18.0.27";
+var WICK_ENGINE_BUILD_VERSION = "2026.12.13.7.53.36";
 /*!
  * Paper.js v0.12.4 - The Swiss Army Knife of Vector Graphics Scripting.
  * http://paperjs.org/
@@ -46742,9 +46742,6 @@ Wick.Transformation = class {
     this.scaleX = args.scaleX === undefined ? 1 : args.scaleX;
     this.scaleY = args.scaleY === undefined ? 1 : args.scaleY;
     this.rotation = args.rotation === undefined ? 0 : args.rotation;
-    // Skew angles are stored in degrees, matching Paper.js' skew API.
-    this.skewX = args.skewX === undefined ? 0 : args.skewX;
-    this.skewY = args.skewY === undefined ? 0 : args.skewY;
     this.opacity = args.opacity === undefined ? 1 : args.opacity;
   }
 
@@ -46758,8 +46755,6 @@ Wick.Transformation = class {
       scaleX: this.scaleX,
       scaleY: this.scaleY,
       rotation: this.rotation,
-      skewX: this.skewX,
-      skewY: this.skewY,
       opacity: this.opacity
     };
   }
@@ -46770,6 +46765,1091 @@ Wick.Transformation = class {
    */
   copy() {
     return new Wick.Transformation(this.values);
+  }
+};
+/*
+ * Copyright 2020 WICKLETS LLC
+ *
+ * This file is part of Wick Engine.
+ *
+ * Wick Engine is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * Wick Engine is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with Wick Engine.  If not, see <https://www.gnu.org/licenses/>.
+ */
+
+/**
+ * Boiling, a.k.a. Line Boil ("Boiler" style line boil).
+ *
+ * The original Boiler plugin for Flash/Animate gives artwork a hand drawn boil by nudging every
+ * individual vector point of a shape. This is a JavaScript implementation of that idea which fits
+ * into the Wick render pipeline:
+ *
+ *  - Boiling is a manual operation, like any other effect: the user adjusts the settings in the
+ *    Inspector and presses "Boil!" (Wick.Path.boil()). Selecting, deselecting, redrawing the canvas,
+ *    playing back or reopening a project never boils anything.
+ *  - The *source* geometry (the path JSON created by the Pencil tool, the shape tools, traced
+ *    bitmaps, imported SVGs, ...) is never mutated by the boil. Every baked boil is calculated from
+ *    the source geometry with a pose chosen for the render context (Wick.Boiling.poseFor), so
+ *    boiling a path again never stacks offsets on top of previous ones.
+ *  - Deformed geometry is produced by a pure function (Wick.Boiling.deformJSON) that maps
+ *    (source json, amount, smoothing, seed, pose) to a new json. Calling it twice with the same
+ *    arguments always returns the same points, so playback, seeking, exporting and reopening a
+ *    project are consistent.
+ *  - An item may be made up of several sub paths (compound paths). Each sub path counts its own
+ *    points, so all points on a shared edge (and coincident points between closed contours) get
+ *    exactly the same offset. This keeps shapes watertight and stops neighbouring contours of
+ *    strokes / traced bitmaps from drifting apart.
+ *  - The boil is sampled on a discrete "pose" grid (POSES_PER_SECOND). Points step from pose to
+ *    pose instead of sliding continuously, which is what gives the traditional hand drawn feel.
+ *    The noise is time-smoothed (temporal value noise) and spatially smoothed around the outline
+ *    of the path, both using a deterministic integer hash.
+ */
+Wick.Boiling = class {
+  /**
+   * The pose that the editor bakes into the artwork.
+   *
+   * The editor draws without a timeline clock (no playback, no seeking), so it always uses this
+   * fixed pose: the artwork looks exactly the same in the editor before and after a boil, and
+   * every bake is reproducible.
+   * @type {number}
+   */
+  static get EDITOR_POSE() {
+    return 0;
+  }
+
+  /**
+   * The maximum distance (in project units) a point can be moved at amount = 1.
+   * @type {number}
+   */
+  static get MAX_OFFSET() {
+    return 2.5;
+  }
+
+  /**
+   * How many discrete hand drawn "poses" are generated per second while playing.
+   * @type {number}
+   */
+  static get POSES_PER_SECOND() {
+    return 12;
+  }
+
+  /**
+   * How many times the time-smoothed noise is evaluated. The number of poses a noise cell spans
+   * is BASE_TIME_STEPS * (1 + smoothingFactor * TIME_SMOOTHING_RANGE).
+   * @type {number}
+   */
+  static get BASE_TIME_STEPS() {
+    return 4;
+  }
+
+  /**
+   * How much more the movement slows down at smoothing = 100.
+   * @type {number}
+   */
+  static get TIME_SMOOTHING_RANGE() {
+    return 5;
+  }
+
+  /**
+   * How many neighboring points are blended into each point's offset at smoothing = 100.
+   * @type {number}
+   */
+  static get MAX_SPATIAL_RADIUS() {
+    return 8;
+  }
+
+  /**
+   * The default settings used when paths have no stored boil options.
+   * @type {object}
+   */
+  static get DEFAULT_SETTINGS() {
+    return {
+      enabled: false,
+      amount: 2,
+      smoothing: 40
+    };
+  }
+
+  /**
+   * Valid ranges for boil settings.
+   */
+  static get MIN_AMOUNT() {
+    return 0;
+  }
+  static get MAX_AMOUNT() {
+    return 10;
+  }
+  static get MIN_SMOOTHING() {
+    return 0;
+  }
+  static get MAX_SMOOTHING() {
+    return 100;
+  }
+
+  /**
+   * Time (in poses) to add to a path's clock based on its seed, so all paths do not boil in sync.
+   */
+  static get MAX_SEED_OFFSET() {
+    return 24;
+  }
+
+  /**
+   * Should a Wick.Path be deformed by the boil, without baking it in?
+   * @param {Wick.Path} path
+   * @returns {boolean}
+   */
+  static isPreviewable(path) {
+    if (!path || !(path instanceof Wick.Path)) return false;
+    return Wick.Boiling.isDeformableJSON(path.json) && path.boilAmount > 0;
+  }
+
+  /**
+   * Can a paper.js exported JSON be deformed by the boil?
+   * Only paths / compound paths have segments; text, rasters and shapes are left alone.
+   * @param {object} json - Data created with paper.js exportJSON({asString:false})
+   * @returns {boolean}
+   */
+  static isDeformableJSON(json) {
+    if (!json) return false;
+    if (!(json[0] === 'Path' || json[0] === 'CompoundPath')) return false;
+    return Wick.Boiling._segmentsInJSON(json).length > 0;
+  }
+
+  /**
+   * Clamp and fill in boil settings.
+   * @param {object} settings
+   * @returns {{enabled:boolean, amount:number, smoothing:number}}
+   */
+  static normalizedSettings(settings) {
+    var defaults = Wick.Boiling.DEFAULT_SETTINGS;
+    if (!settings) settings = {};
+    return {
+      enabled: !!settings.enabled,
+      amount: Wick.Boiling.clamp(settings.amount === undefined ? defaults.amount : settings.amount, Wick.Boiling.MIN_AMOUNT, Wick.Boiling.MAX_AMOUNT),
+      smoothing: Wick.Boiling.clamp(settings.smoothing === undefined ? defaults.smoothing : settings.smoothing, Wick.Boiling.MIN_SMOOTHING, Wick.Boiling.MAX_SMOOTHING)
+    };
+  }
+
+  /**
+   * The discrete "pose" for a given time. Every path in a project samples the same clock, so the
+   * whole drawing boils (and holds still) together like one hand drawn sheet of paper.
+   * @param {number} time - time in seconds
+   * @param {number} fps - frames per second of the project.
+   * @returns {{pose:number, time:number}}
+   */
+  static poseAt(time, fps) {
+    time = Number(time);
+    if (!isFinite(time) || time < 0) time = 0;
+
+    // Small epsilon so floating point frame times (e.g. frame 13 of 24fps) land on the pose.
+    var steps = Math.floor(time * Wick.Boiling.POSES_PER_SECOND + 1e-6);
+    // Loop over a long cycle so very long exports don't accumulate unbounded indices.
+    var cycle = Wick.Boiling.POSES_PER_SECOND * 600;
+    return {
+      pose: (steps % cycle + cycle) % cycle,
+      time: time,
+      fps: fps || 12
+    };
+  }
+
+  /**
+   * Convert a playhead position to boil time in seconds.
+   * @param {number} frame - playhead position (starting at 1)
+   * @param {number} fps - frames per second
+   * @returns {number}
+   */
+  static timeForFrame(frame, fps) {
+    if (!(fps > 0)) fps = 12;
+    return (Math.max(1, frame) - 1) / fps;
+  }
+
+  /**
+   * The pose to bake geometry at.
+   *
+   * The editor has no timeline clock, so it always bakes Wick.Boiling.EDITOR_POSE: the artwork is
+   * boiled on a stable pose that the editor itself renders (see Wick.Path.viewJSON), so pressing
+   * "Boil!" does not make anything jump and the result is reproducible.
+   * A playing / seeking / exporting project uses the pose of its current frame instead, so baked
+   * boils animate in exports and published projects.
+   * @param {Wick.Project} project
+   * @returns {number}
+   */
+  static poseFor(project) {
+    if (project && project.playing) {
+      return Wick.Boiling.currentPose(project);
+    }
+    if (project && project._boilNow) {
+      return Wick.Boiling.currentPose(project);
+    }
+    return Wick.Boiling.poseAtAtIndex(Wick.Boiling.EDITOR_POSE);
+  }
+
+  /**
+   * A pose from a pose index.
+   * @param {number} index
+   * @returns {{pose:number, time:number}}
+   */
+  static poseAtAtIndex(index) {
+    return Wick.Boiling.poseAt(index / Wick.Boiling.POSES_PER_SECOND, Wick.Boiling.POSES_PER_SECOND);
+  }
+
+  /**
+   * The pose that a project should currently render. Playback, seeking, exports and published
+   * projects all funnel through this, so the preview always matches the playhead.
+   * @param {Wick.Project} project
+   * @returns {{pose:number, time:number}}
+   */
+  static currentPose(project) {
+    var fps = Wick.Boiling.POSES_PER_SECOND;
+    var frame = 1;
+    if (project) {
+      if (project.framerate > 0) fps = project.framerate;
+      var timeline = project.focus && project.focus.timeline;
+      var position = timeline && timeline.playheadPosition;
+
+      // Real time is more precise than the integer playhead while preview playing.
+      if (project.playing && project._lastTickTime !== undefined && project._lastTickTime !== null) {
+        frame = project._lastTickTime / (1000 / fps) + 1;
+      } else if (typeof position === 'number') {
+        frame = position;
+      }
+    }
+    return Wick.Boiling.poseAt(Wick.Boiling.timeForFrame(frame, fps), fps);
+  }
+
+  /**
+   * A deterministic string identifying a pose, so results can be cached safely.
+   * @returns {string}
+   */
+  static poseKey(pose) {
+    if (!pose) return 'none';
+    return String(pose.pose);
+  }
+
+  /**
+   * Calculate the boiled version of a path's geometry from its original geometry.
+   *
+   * This is the operation behind the "Boil!" button. It always starts from the original drawing
+   * (never from a previous result), so boiling twice can never stack or accumulate offsets, and a
+   * boil that was baked in before is simply replaced.
+   * @param {Wick.Path} path
+   * @param {object} pose - Result of Wick.Boiling.poseAt() / poseFor()
+   * @returns {object} The boiled json.
+   */
+  static boiledJSON(path, pose) {
+    var json = Wick.Boiling._deformOriginal(path, pose || Wick.Boiling.poseFor(path.project), path.boilAmount, path.boilSmoothing);
+    return Wick.Boiling._roundJSON(json);
+  }
+
+  /**
+   * The pose a path's boil is defined at.
+   *
+   * The boil is baked into the geometry when "Boil!" is pressed, so it keeps the pose it was baked
+   * at: a redraw, a seek or playing the project must never move it (that would be the drifting,
+   * re-boiling bug all over again).
+   * @param {Wick.Path} path
+   * @returns {object}
+   */
+  static bakedPose(path) {
+    var item = path && path.view && path.view._item;
+    if (item && item.data && item.data.wickBoilBakedPose) return item.data.wickBoilBakedPose;
+    return Wick.Boiling.poseFor(path && path.project);
+  }
+
+  /**
+   * The settings the boil that is on screen was baked with, or null if it has not been baked.
+   *
+   * The settings can be changed after a boil (they only take effect when "Boil!" is pressed again),
+   * so the boil that is shown is always the one that was baked, never the one the sliders show.
+   * @param {Wick.Path} path
+   * @returns {object|null}
+   */
+  static bakedSettings(path) {
+    var item = path && path.view && path.view._item;
+    var baked = item && item.data && item.data.wickBoilBakedSettings;
+    return baked || null;
+  }
+
+  /**
+   * Deform the drawing a path was boiled from (never a previous boil) at the given pose.
+   * @param {Wick.Path} path
+   * @param {object} pose
+   * @param {number} amount
+   * @param {number} smoothing
+   * @returns {object}
+   */
+  static _deformOriginal(path, pose, amount, smoothing) {
+    return Wick.Boiling.deformJSON(Wick.Boiling.originalJSON(path), {
+      amount: amount,
+      smoothing: smoothing,
+      seed: path.boilSeed
+    }, pose);
+  }
+
+  /**
+   * Round the coordinates of a json to the nearest hundredth.
+   *
+   * The drawing is the exact geometry, every boil is derived from it. Rounding the stored result
+   * keeps files tidy and makes the (tiny) difference between a boil and the drawing it started
+   * from disappear, so undoing and redoing boils can never accumulate rounding error.
+   * @param {object} json
+   * @returns {object|null}
+   */
+  static _roundJSON(json) {
+    if (!json) return json;
+    var segments = Wick.Boiling._segmentsInJSON(json);
+    segments.forEach(original => {
+      var flat = Wick.Boiling._flattenSegments(original);
+      for (var i = 0; i < flat.length; i++) {
+        flat[i] = Math.round(flat[i] * 100) / 100;
+      }
+      Wick.Boiling._unflattenSegments(flat, original);
+    });
+    return json;
+  }
+
+  /**
+   * The geometry a boil has to start from: the drawing as it was before any boil.
+   * While a path is boiled, its own json is the boiled geometry, so the drawing it was boiled from
+   * is remembered by the view (see Wick.Path.setJSONPreservingView).
+   * @param {Wick.Path} path
+   * @returns {object}
+   */
+  static originalJSON(path) {
+    var source = Wick.Boiling._sourceOfItem(path && path.view && path.view._item);
+    if (source && Wick.Boiling.isDeformableJSON(source)) return source;
+    return path.json;
+  }
+  /**
+   * Replace the boil baked into a path's current geometry with a new boil, when the path is open
+   * in a view.
+   *
+   * The view is showing the previously baked (boiled) geometry, so the old boil has to be removed
+   * from the points that are on screen and the new boil put on top. The original, boil free
+   * geometry is what the view remembers from its last render, so the result never depends on how
+   * many times the path was boiled before.
+   *
+   * If inserting the new geometry into the view fails, the original geometry is restored instead so
+   * the path can never be left half boiled.
+   * @param {Wick.Path} path
+   * @param {object} boiledJSON - Result of Wick.Boiling.boiledJSON()
+   * @returns {boolean} True if the boiled geometry is now held by the view.
+   */
+  static applyBoiledJSON(path, boiledJSON) {
+    var view = path && path.view;
+    var item = view && view._item;
+    if (!item || item.className !== 'Path') {
+      // Nothing is on screen, the new geometry is simply what renders next.
+      path.json = boiledJSON;
+      return true;
+    }
+
+    // The geometry the drawing had before any boil. It is kept on the item that is on screen, so
+    // a boil is always calculated from the drawing itself and never from a previous boil.
+    var original = Wick.Boiling._sourceOfItem(item);
+    var pose = null;
+    if (original) {
+      pose = item.data.wickBoilSourcePose || Wick.Boiling.poseFor(path.project);
+    } else {
+      // The path has never been boiled while it was shown: its own json is the drawing.
+      original = Wick.Boiling._cloneJSON(path.json);
+      pose = Wick.Boiling.poseFor(path.project);
+      if (!Wick.Boiling.isDeformableJSON(original)) {
+        path.json = boiledJSON;
+        return true;
+      }
+    }
+    if (!(path.boilAmount > 0)) {
+      // No boil to show, the original drawing is the result.
+      path.setJSONPreservingView(Wick.Boiling._cloneJSON(original), null, null);
+      return false;
+    }
+    if (!Wick.Boiling._replaceItemGeometry(item, boiledJSON)) {
+      path.setJSONPreservingView(Wick.Boiling._cloneJSON(original), null, null);
+      return false;
+    }
+
+    // The view remembers the original geometry (and the pose it was boiled at), so the next boil
+    // (or an edit with a tool) can always start over from the drawing, never from a previous boil.
+    path.setJSONPreservingView(boiledJSON, item, original, pose);
+    path.view._item.data.wickBoilBakedSettings = {
+      amount: path.boilAmount,
+      smoothing: path.boilSmoothing
+    };
+    return true;
+  }
+
+  /**
+   * Remember that the geometry on an item was boiled from a drawing (and re-draw it from there).
+   *
+   * A path that is loaded boils from the drawing that is stored in the project, so this is what a
+   * render right after loading does: the view keeps drawing the original again, the boil itself is
+   * untouched.
+   * @param {Wick.Path} path
+   * @returns {boolean} True if the drawing was remembered.
+   */
+  static restoreView(path) {
+    var item = path && path.view && path.view._item;
+    if (!item || !item.className || item.className !== 'Path') return false;
+    if (!path.isBoiled || !(path.boilAmount > 0)) return false;
+    if (!Wick.Boiling.isDeformableJSON(path.json)) return false;
+
+    // A loaded boil keeps the pose it was baked at, so it can never drift.
+    var pose = Wick.Boiling.poseFor(path.project);
+    item.data.wickBoilSource = Wick.Boiling._cloneJSON(path.json);
+    item.data.wickBoilSourcePose = pose;
+    item.data.wickBoilBakedPose = pose;
+    item.data.wickBoilBakedSettings = {
+      amount: path.boilAmount,
+      smoothing: path.boilSmoothing
+    };
+    return true;
+  }
+
+  /**
+   * The original (line boil free) geometry that the geometry on an item was derived from.
+   *
+   * While a path is boiled its own json *is* the boiled geometry, so the drawing it was boiled from
+   * is remembered on the item that is on screen (see Wick.Path.setJSONPreservingView). The
+   * remembered geometry is verified against what is on screen, so a boil can never start from a
+   * geometry that does not belong to the drawing.
+   * @param {paper.Item} item
+   * @returns {object|null}
+   */
+  static _sourceOfItem(item) {
+    if (!item || !item.data) return null;
+    var path = item.data.wickBoiledFrom;
+    if (!path || path.view._item !== item) return null;
+    var source = item.data.wickBoilSource;
+    if (!Wick.Boiling.isDeformableJSON(source)) return null;
+
+    // A remembered drawing is never itself a boil.
+    var named = Wick.Boiling._itemJSON(item);
+    if (named && Wick.Boiling._samePoints(Wick.Boiling._pointsOfJSON(source), Wick.Boiling._pointsOfJSON(named))) {
+      return null;
+    }
+
+    // The remembered drawing must reproduce exactly what is on screen. The boil is baked at a
+    // fixed pose with fixed settings (changing the sliders does not change the drawing, only
+    // pressing "Boil!" does), so the geometry is checked with the settings it was baked with.
+    var pose = Wick.Boiling.bakedPose(path);
+    var baked = Wick.Boiling.bakedSettings(path) || {
+      amount: path.boilAmount,
+      smoothing: path.boilSmoothing
+    };
+    var check = Wick.Boiling._roundJSON(Wick.Boiling.deformJSON(source, {
+      amount: baked.amount,
+      smoothing: baked.smoothing,
+      seed: path.boilSeed
+    }, pose));
+    return Wick.Boiling._samePoints(Wick.Boiling._pointsOfJSON(check), Wick.Boiling._pointsOfJSON(path.json)) ? source : null;
+  }
+
+  /**
+   * The geometry of an item that is on screen.
+   * @param {paper.Item} item
+   * @returns {object|null}
+   */
+  static _itemJSON(item) {
+    try {
+      return Wick.View.Path.exportJSON(item);
+    } catch (err) {
+      return null;
+    }
+  }
+
+  /**
+   * Move the segments of an item to new geometry, keeping everything else on the item intact.
+   * @param {paper.Item} item
+   * @param {object} json
+   * @returns {boolean} True on success.
+   */
+  static _replaceItemGeometry(item, json) {
+    try {
+      var newItem = item.project.importJSON(Wick.Boiling._cloneJSON(json));
+      newItem.remove();
+      item.removeSegments();
+      newItem.segments.forEach(segment => {
+        item.add(new paper.Segment(segment.point.clone(), segment.handleIn.clone(), segment.handleOut.clone()));
+      });
+      item.closed = newItem.closed;
+      return true;
+    } catch (err) {
+      console.error('Wick.Boiling: could not insert the boiled geometry.', err);
+      return false;
+    }
+  }
+
+  /**
+   * Bake the item on a view back into source geometry without ever picking up the boil.
+   *
+   * Tools edit the paper.js item (which renders the boiled copy of the source while the Line Boil
+   * is on), then ask the path to save that item as its new source. Copying the boiled points into
+   * the source would both destroy the original drawing and make the boil accumulate over time, so
+   * the boil is subtracted here first: every point returns to where it would sit without a boil.
+   *
+   * For unboiled items this is exactly paper.js exportJSON({asString:false}).
+   * @param {paper.Item} item - The item currently held by the path's view.
+   * @param {object} source - The path's source json, used when the item cannot be compared to it.
+   * @returns {object} The new source json.
+   */
+  static mergeViewIntoSource(item, source) {
+    var json = Wick.Boiling._exportItem(item);
+    if (!json) return source;
+    if (!item || !item.data) return json;
+
+    // Everything below only applies to an item drawn from a known original geometry.
+    var original = Wick.Boiling._sourceOfItem(item);
+    var path = item.data.wickBoiledFrom;
+    if (!original || !path) return json;
+    if (!Wick.Boiling.isDeformableJSON(json)) return json;
+
+    // A tool may have edited the item. When it holds the original geometry untouched, the
+    // original is simply the source (a boil must never end up in the source geometry)...
+    if (Wick.Boiling._sameShape(json, original)) return Wick.Boiling._cloneJSON(original);
+
+    // ...otherwise the edit is what differs between what is on screen and the boiled geometry.
+    var edited = Wick.Boiling._transferEdits(json, path.json, original);
+    return edited || json;
+  }
+
+  /**
+   * Move the difference between two geometries holding the same shape onto a third one.
+   * @param {object} edited - Geometry as it is on screen.
+   * @param {object} expected - Geometry as the view drew it.
+   * @param {object} target - Geometry the differences are applied to (may have other coordinates).
+   * @returns {object|null}
+   */
+  static _transferEdits(edited, expected, target) {
+    var editedPoints = Wick.Boiling._pointsOfJSON(edited);
+    var expectedPoints = Wick.Boiling._pointsOfJSON(expected);
+    if (editedPoints.length !== expectedPoints.length) return null;
+    var result = Wick.Boiling._cloneJSON(target);
+    var offsetJSON = Wick.Boiling._evaluateSubtract(result, editedPoints, expectedPoints);
+    return offsetJSON;
+  }
+
+  /**
+   * Apply the point by point difference between two point lists to a json.
+   * @returns {object}
+   */
+  static _evaluateSubtract(json, points, referencePoints) {
+    var segments = Wick.Boiling._segmentsInJSON(json);
+    var index = 0;
+    segments.forEach(original => {
+      var flat = Wick.Boiling._flattenSegments(original);
+      for (var i = 0; i < flat.length; i += 6) {
+        var point = points[index];
+        var reference = referencePoints[index];
+        if (!point || !reference) return;
+        flat[i] += point[0] - reference[0];
+        flat[i + 1] += point[1] - reference[1];
+        index++;
+      }
+      Wick.Boiling._unflattenSegments(flat, original);
+    });
+    return json;
+  }
+
+  /**
+   * The points of an item, as [x, y] pairs, in paper.js segment order.
+   * @param {paper.Item} item
+   * @returns {number[][]}
+   */
+  static _pointsOfItem(item) {
+    var points = [];
+    if (!item || !item.className) return points;
+    if (item.className === 'Path') {
+      item.segments.forEach(segment => points.push([segment.point.x, segment.point.y]));
+    } else if (item.className === 'CompoundPath') {
+      item.children.forEach(child => {
+        Wick.Boiling._pointsOfItem(child).forEach(point => points.push(point));
+      });
+    }
+    return points;
+  }
+
+  /**
+   * Are two lists of [x, y] points identical?
+   * @returns {boolean}
+   */
+  static _samePoints(a, b) {
+    if (a.length !== b.length) return false;
+    for (var i = 0; i < a.length; i++) {
+      if (a[i][0] !== b[i][0] || a[i][1] !== b[i][1]) return false;
+    }
+    return true;
+  }
+
+  /**
+   * Do two jsons describe the same points and structure?
+   * @returns {boolean}
+   */
+  static _sameShape(a, b) {
+    return Wick.Boiling._samePoints(Wick.Boiling._pointsOfJSON(a), Wick.Boiling._pointsOfJSON(b));
+  }
+  static _pointsOfJSON(json) {
+    if (!json) return [];
+    return Wick.Boiling._segmentsInJSON(json).map(flat => Wick.Boiling._flattenSegments(flat)).reduce((points, flat) => {
+      for (var i = 0; i < flat.length; i += 6) points.push([flat[i], flat[i + 1]]);
+      return points;
+    }, []);
+  }
+
+  /**
+   * Export a paper.js item the way Wick.Path expects it.
+   * @param {paper.Item} item
+   * @returns {object|null}
+   */
+  static _exportItem(item) {
+    if (!item) return null;
+    if (!(item.className === 'Path' || item.className === 'CompoundPath')) return null;
+
+    // Bookkeeping about the boil is not part of the artwork.
+    var data = item.data;
+    var boilData = data ? {
+      wickBoiledFrom: data.wickBoiledFrom,
+      wickBoilSource: data.wickBoilSource,
+      wickBoilSourcePose: data.wickBoilSourcePose,
+      wickBoilBakedPose: data.wickBoilBakedPose,
+      wickBoilBakedSettings: data.wickBoilBakedSettings,
+      wickBoilBaked: data.wickBoilBaked
+    } : null;
+    if (data) {
+      data.wickBoiledFrom = null;
+      data.wickBoilSource = null;
+      data.wickBoilSourcePose = null;
+      data.wickBoilBakedPose = null;
+      data.wickBoilBakedSettings = null;
+      data.wickBoilBaked = null;
+    }
+    try {
+      var json = Wick.View.Path.exportJSON(item);
+    } finally {
+      if (data) {
+        data.wickBoiledFrom = boilData.wickBoiledFrom;
+        data.wickBoilSource = boilData.wickBoilSource;
+        data.wickBoilSourcePose = boilData.wickBoilSourcePose;
+        data.wickBoilBakedPose = boilData.wickBoilBakedPose;
+        data.wickBoilBakedSettings = boilData.wickBoilBakedSettings;
+        data.wickBoilBaked = boilData.wickBoilBaked;
+      }
+    }
+    return json;
+  }
+
+  /**
+   * Remove the Line Boil bookkeeping from an exported json (it holds a copy of the path itself,
+   * which has no business being saved into projects or drawings).
+   * @param {object} json
+   * @returns {object}
+   */
+  static _stripBoilData(json) {
+    if (!json || !Array.isArray(json)) return json;
+    var props = json[1];
+    if (props && props.data) {
+      delete props.data.wickBoiledFrom;
+      delete props.data.wickBoilSource;
+      delete props.data.wickBoilSourcePose;
+      delete props.data.wickBoilBakedPose;
+      delete props.data.wickBoilBakedSettings;
+      delete props.data.wickBoilBaked;
+      if (Object.keys(props.data).length === 0) delete props.data;
+    }
+    return json;
+  }
+
+  /**
+   * Remove the boil from a view: returns every point to where it was before the boil.
+   * @param {Wick.Path} path - The path whose boil produced the view.
+   * @param {object} viewJSON - The json the view is holding (possibly edited by a tool).
+   * @param {object|null} pose - The pose the view was boiled with, or null if it was not boiled.
+   * @returns {object|null} The boil free json, or null if the boil no longer matches the view.
+   */
+  static _subtractOffsets(path, viewJSON, pose) {
+    var renderJSON = pose ? Wick.Boiling.boiledJSON(path, pose) : Wick.Boiling._cloneJSON(path.json);
+    var renderPoints = Wick.Boiling._pointsOfJSON(renderJSON);
+    var editedPoints = Wick.Boiling._pointsOfJSON(viewJSON);
+    if (renderPoints.length !== editedPoints.length) return null;
+    var source = Wick.Boiling._cloneJSON(path.json);
+    var segments = Wick.Boiling._segmentsInJSON(source);
+    var index = 0;
+    segments.forEach(original => {
+      var flat = Wick.Boiling._flattenSegments(original);
+      for (var i = 0; i < flat.length; i += 6) {
+        var boiled = renderPoints[index];
+        var edited = editedPoints[index];
+        if (!boiled || !edited) return;
+
+        // Snapping to the nearest hundredth keeps repeated bakes from growing rounding error.
+        flat[i] += Math.round((edited[0] - boiled[0]) * 100) / 100;
+        flat[i + 1] += Math.round((edited[1] - boiled[1]) * 100) / 100;
+        index++;
+      }
+      Wick.Boiling._unflattenSegments(flat, original);
+    });
+    return source;
+  }
+
+  /**
+   * Deform a paper.js exported json.
+   * This never modifies the passed in json, a deep copy is returned.
+   * @param {object} json - Data created with paper.js exportJSON({asString:false})
+   * @param {object} settings - {amount, smoothing, seed}; amounts in Wick.Boiling ranges.
+   * @param {object} pose - Result of Wick.Boiling.poseAt()
+   * @returns {object} A new json with deformed points.
+   */
+  static deformJSON(json, settings, pose) {
+    var copy = Wick.Boiling._cloneJSON(json);
+    if (!copy || !pose) return copy;
+    if (!settings) settings = {};
+    var amount = Wick.Boiling.clamp(settings.amount, Wick.Boiling.MIN_AMOUNT, Wick.Boiling.MAX_AMOUNT);
+    var smoothing = Wick.Boiling.clamp(settings.smoothing, Wick.Boiling.MIN_SMOOTHING, Wick.Boiling.MAX_SMOOTHING);
+    var seed = settings.seed || 0;
+    if (!(amount > 0)) return copy;
+    var segments = Wick.Boiling._segmentsInJSON(copy);
+    if (segments.length === 0) return copy;
+
+    // Paper.js can export segments as pairs ([point, handleIn, handleOut]) or flattened numbers.
+    // Work on flat lists and write the results back in the format they came in.
+    var originals = segments;
+    var flats = segments.map(segments => Wick.Boiling._flattenSegments(segments));
+
+    // How many times each point shows up across all of the sub paths of this item.
+    var counts = {};
+    flats.forEach(flat => {
+      for (var i = 0; i < flat.length; i += 6) {
+        var key = Wick.Boiling._pointKey(flat[i], flat[i + 1]);
+        counts[key] = (counts[key] || 0) + 1;
+      }
+    });
+    var directions = Wick.Boiling._computeDirections(flats);
+    flats.forEach((flat, pathIndex) => {
+      var points = Math.floor(flat.length / 6);
+      if (points === 0) return;
+      var offsets = Wick.Boiling._offsetsForPath(flat, counts, amount, smoothing, pose, seed);
+      for (var i = 0; i < points; i++) {
+        var idx = i * 6;
+        var key = Wick.Boiling._pointKey(flat[idx], flat[idx + 1]);
+        var offset = offsets[i];
+
+        // Points shared by several sub paths stay put so the contours never tear apart.
+        if (counts[key] > 1) continue;
+        if (!offset) continue;
+        var ox = offset.x;
+        var oy = offset.y;
+        flat[idx] += ox;
+        flat[idx + 1] += oy;
+
+        // Move the bezier handles along with their points. A handle pointing along the edge
+        // (pencil lines, simple curves) is squashed with the edge so curves keep their shape;
+        // a handle pointing sideways (the corners of rounded rectangles) is translated.
+        Wick.Boiling._applyHandle(flat, idx, 2, ox, oy, directions[pathIndex][i]);
+        Wick.Boiling._applyHandle(flat, idx, 4, ox, oy, directions[pathIndex][i]);
+      }
+      Wick.Boiling._unflattenSegments(flat, originals[pathIndex]);
+    });
+    return copy;
+  }
+
+  /* -------------------------------------------------------------------------------------- */
+  /* Internals                                                                              */
+  /* -------------------------------------------------------------------------------------- */
+
+  static clamp(value, min, max) {
+    value = Number(value);
+    if (!isFinite(value)) value = min;
+    return Math.min(max, Math.max(min, value));
+  }
+  static _cloneJSON(json) {
+    if (json === null || json === undefined) return json;
+    if (typeof json !== 'object') return json;
+    if (Array.isArray(json)) return json.map(value => Wick.Boiling._cloneJSON(value));
+    var copy = {};
+    for (var key in json) {
+      copy[key] = Wick.Boiling._cloneJSON(json[key]);
+    }
+    return copy;
+  }
+
+  /**
+   * Can a single exported segment describe a point with handles?
+   * paper.js exports segments as [point, handleIn, handleOut] (each a [x, y] pair) when asString
+   * is false, but it can also flatten them into [x, y, inX, inY, outX, outY] numbers.
+   * @returns {boolean}
+   */
+  static _isFlattenedSegment(segment) {
+    return Array.isArray(segment) && typeof segment[0] === 'number';
+  }
+
+  /**
+   * Take a segment list straight out of paper.js and flatten it so each segment takes exactly
+   * six numbers: [x, y, handleInX, handleInY, handleOutX, handleOutY].
+   * @param {Array[]} segments
+   * @returns {number[]}
+   */
+  static _flattenSegments(segments) {
+    var flat = [];
+    for (var i = 0; i < segments.length; i++) {
+      var segment = segments[i];
+      if (Wick.Boiling._isFlattenedSegment(segment)) {
+        for (var j = 0; j < 6; j++) {
+          flat.push(typeof segment[j] === 'number' ? segment[j] : null);
+        }
+      } else if (Array.isArray(segment)) {
+        var point = segment[0] || [0, 0];
+        var handleIn = segment[1];
+        var handleOut = segment[2];
+        flat.push(point[0], point[1]);
+        flat.push(Array.isArray(handleIn) ? handleIn[0] : null, Array.isArray(handleIn) ? handleIn[1] : null);
+        flat.push(Array.isArray(handleOut) ? handleOut[0] : null, Array.isArray(handleOut) ? handleOut[1] : null);
+      }
+    }
+    return flat;
+  }
+
+  /**
+   * Write a flattened segment list back into the paper.js json format it came from.
+   * @param {number[]} flat
+   * @param {Array[]} original - The segment list that was flattened (used to pick the format)
+   */
+  static _unflattenSegments(flat, original) {
+    var usePairs = original.length > 0 && !Wick.Boiling._isFlattenedSegment(original[0]);
+    for (var i = 0; i < original.length; i++) {
+      var idx = i * 6;
+      if (Wick.Boiling._isFlattenedSegment(original[i])) {
+        original[i][0] = flat[idx];
+        original[i][1] = flat[idx + 1];
+        if (original[i].length > 2) original[i][2] = flat[idx + 2];
+        if (original[i].length > 3) original[i][3] = flat[idx + 3];
+        if (original[i].length > 4) original[i][4] = flat[idx + 4];
+        if (original[i].length > 5) original[i][5] = flat[idx + 5];
+      } else if (usePairs) {
+        original[i][0] = [flat[idx], flat[idx + 1]];
+        original[i][1] = flat[idx + 2] === null ? null : [flat[idx + 2], flat[idx + 3]];
+        original[i][2] = flat[idx + 4] === null ? null : [flat[idx + 4], flat[idx + 5]];
+      }
+    }
+  }
+
+  /**
+   * Find every segment list in a paper.js json (paths and compound path children).
+   * The lists are live references into the passed in json.
+   * @returns {Array[]}
+   */
+  static _segmentsInJSON(json) {
+    var lists = [];
+    if (!json || !Array.isArray(json)) return lists;
+    var walk = node => {
+      if (!Array.isArray(node)) return;
+      var type = node[0];
+      var props = node[1];
+      if (!props || typeof props !== 'object') return;
+      if (type === 'Path' && Array.isArray(props.segments)) {
+        lists.push(props.segments);
+      } else if (type === 'CompoundPath' && Array.isArray(props.children)) {
+        props.children.forEach(child => walk(child));
+      }
+    };
+    walk(json);
+    return lists;
+  }
+  static _pointKey(x, y) {
+    // Quantized key so points that are "the same" (within a hundredth of a unit) are treated
+    // as being the same point, this is what keeps traced bitmaps / brush shapes watertight.
+    return Math.round(x * 100) + ',' + Math.round(y * 100);
+  }
+
+  /**
+   * A deterministic, platform independent random number in [0, 1).
+   */
+  static _hash(a, b, c) {
+    var h = Math.imul(a | 0, 374761393);
+    h = Math.imul(h + (b | 0), 668265263);
+    h = Math.imul(h + (c | 0), 2246822519);
+    h ^= h >>> 13;
+    h = Math.imul(h, 1274126177);
+    h ^= h >>> 16;
+    return (h >>> 0) / 4294967296;
+  }
+
+  /**
+   * Cubic ease in/out curve for a value in [0, 1].
+   */
+  static _smoothstep(t) {
+    t = Math.min(1, Math.max(0, t));
+    return t * t * (3 - 2 * t);
+  }
+
+  /**
+   * Value noise along time: samples key frames on a grid (resolution = timeStride poses) and
+   * interpolates smoothly between them. Frozen while the playhead doesn't move.
+   */
+  static _timeNoise(poseIndex, timeStride, key, channel, seed) {
+    var cell = poseIndex / timeStride;
+    var cellIndex = Math.floor(cell);
+    var t = Wick.Boiling._smoothstep(cell - cellIndex);
+    var a = Wick.Boiling._hash(cellIndex, key + channel * 7919, seed);
+    var b = Wick.Boiling._hash(cellIndex + 1, key + channel * 7919, seed);
+    return a + (b - a) * t;
+  }
+
+  /**
+   * Random offsets for every point of one flattened path.
+   * @param {number[]} flat - Live segment data
+   * @param {object} counts - How many times each point key occurs in the item
+   * @param {number} amount - 0 to MAX_AMOUNT
+   * @param {number} smoothing - 0 to MAX_SMOOTHING
+   * @param {object} pose - {pose}
+   * @param {number} seed
+   * @returns {{x:number, y:number}[]} One offset per point.
+   */
+  static _offsetsForPath(flat, counts, amount, smoothing, pose, seed) {
+    var count = flat.length / 6;
+    var strength = Wick.Boiling.MAX_OFFSET * amount;
+
+    // Higher smoothing = slower (steadier) movement and more spatial smoothing.
+    var smoothingFactor = smoothing / Wick.Boiling.MAX_SMOOTHING;
+    var timeStride = Math.max(1, Math.round(Wick.Boiling.BASE_TIME_STEPS * (1 + smoothingFactor * Wick.Boiling.TIME_SMOOTHING_RANGE)));
+    var raw = new Array(count);
+    for (var i = 0; i < count; i++) {
+      var idx = i * 6;
+      var key = Math.round(Wick.Boiling._hash(Math.round(flat[idx] * 7), Math.round(flat[idx + 1] * 7), seed) * 100000);
+
+      // Two independent channels of time noise give each point a 2D offset.
+      var noiseX = Wick.Boiling._timeNoise(pose.pose, timeStride, key, 0, seed);
+      var noiseY = Wick.Boiling._timeNoise(pose.pose, timeStride, key, 1, seed);
+      raw[i] = {
+        x: (noiseX * 2 - 1) * strength,
+        y: (noiseY * 2 - 1) * strength
+      };
+    }
+
+    // Spatial smoothing: blend each offset with its neighbors along the path. A lower smoothing
+    // value keeps the offsets independent (more interesting, spikier) while a higher value makes
+    // the whole outline sway together.
+    var radius = Math.round(smoothingFactor * Wick.Boiling.MAX_SPATIAL_RADIUS);
+    var offsets = new Array(count);
+    for (var i = 0; i < count; i++) {
+      offsets[i] = {
+        x: raw[i].x,
+        y: raw[i].y
+      };
+    }
+    if (radius > 0 && count > 2) {
+      // Shared points are pinned; use them as anchors while smoothing so we never pull a
+      // seam point away from its duplicate.
+      for (var i = 0; i < count; i++) {
+        var idx = i * 6;
+        var isAnchor = counts[Wick.Boiling._pointKey(flat[idx], flat[idx + 1])] > 1;
+        if (isAnchor) offsets[i] = {
+          x: 0,
+          y: 0
+        };
+      }
+      var smoothed = new Array(count);
+      var isClosed = flat.length >= 18;
+      for (var i = 0; i < count; i++) {
+        var sumX = 0;
+        var sumY = 0;
+        var weightSum = 0;
+        for (var d = -radius; d <= radius; d++) {
+          var j = i + d;
+          if (isClosed) {
+            j = (j % count + count) % count;
+          } else if (j < 0 || j >= count) {
+            continue;
+          }
+          var weight = radius + 1 - Math.abs(d);
+          sumX += raw[j].x * weight;
+          sumY += raw[j].y * weight;
+          weightSum += weight;
+        }
+        smoothed[i] = weightSum > 0 ? {
+          x: sumX / weightSum,
+          y: sumY / weightSum
+        } : {
+          x: 0,
+          y: 0
+        };
+      }
+      for (var i = 0; i < count; i++) {
+        var idx = i * 6;
+        var isAnchor = counts[Wick.Boiling._pointKey(flat[idx], flat[idx + 1])] > 1;
+        if (!isAnchor) offsets[i] = smoothed[i];
+      }
+    }
+    return offsets;
+  }
+
+  /**
+   * The unit direction from each point to the next point on its sub path (used to decide how
+   * bezier handles should follow their point).
+   * @param {number[][]} segments
+   * @returns {(object|null)[]} Array per sub path of {x, y} directions.
+   */
+  static _computeDirections(segments) {
+    return segments.map(flat => {
+      var count = flat.length / 6;
+      var directions = new Array(count);
+      for (var i = 0; i < count; i++) {
+        var next = count > 1 ? (i + 1) % count : i;
+        if (count < 2) {
+          directions[i] = null;
+          continue;
+        }
+        var dx = flat[next * 6] - flat[i * 6];
+        var dy = flat[next * 6 + 1] - flat[i * 6 + 1];
+        var length = Math.sqrt(dx * dx + dy * dy);
+        // Zero length edges (duplicate points, line caps) fall back to the previous edge.
+        if (length > 1000) {
+          directions[i] = null;
+        } else if (length > 0) {
+          directions[i] = {
+            x: dx / length,
+            y: dy / length
+          };
+        } else {
+          directions[i] = i > 0 ? directions[i - 1] : null;
+        }
+      }
+      return directions;
+    });
+  }
+
+  /**
+   * Move one bezier handle after its point moved by (ox, oy).
+   * @param {number[]} flat - segment data
+   * @param {number} idx - index of the owning point
+   * @param {number} handleOffset - 2 for handleIn, 4 for handleOut
+   */
+  static _applyHandle(flat, idx, handleOffset, ox, oy, direction) {
+    var hxIdx = idx + handleOffset;
+    var hyIdx = hxIdx + 1;
+    var hx = flat[hxIdx];
+    var hy = flat[hyIdx];
+
+    // paper.js uses null handles for straight/corner segments.
+    if (hx === null || hy === null) return;
+    var follow = 1;
+    if (direction) {
+      // How much of the handle points along the edge (0 = perpendicular, 1 = along the edge).
+      var handleLength = Math.sqrt(hx * hx + hy * hy);
+      if (handleLength > 0) {
+        follow = Math.min(1, Math.abs(hx * direction.x + hy * direction.y) / handleLength);
+      }
+    }
+    flat[hxIdx] = hx + ox * follow;
+    flat[hyIdx] = hy + oy * follow;
   }
 };
 /*
@@ -46882,32 +47962,6 @@ Wick.ToolSettings = class {
       name: 'brushMode',
       default: 'none',
       options: ['none', 'behind', 'inside']
-    }, {
-      /**
-       * The render style of the outside-clip viewer.
-       * "none": Don't show the objects outside the current clip
-       * "standard": Show the outside objects at a certain opacity
-       */
-      type: "choice",
-      name: 'outsideClipStyle',
-      default: 'none',
-      options: ['none', 'standard']
-    }, {
-      type: "number",
-      name: 'outsideClipStandardOpacity',
-      default: 0.5,
-      min: 0,
-      max: 1,
-      step: 0.01
-    }, {
-      type: "boolean",
-      name: 'outsideClipShowBorder',
-      default: false
-    }, {
-      type: "choice",
-      name: 'cursorTransformMode',
-      default: 'freescale',
-      options: ['freescale', 'uniform', 'skew', 'skewscale']
     }];
   }
 
@@ -48919,6 +49973,10 @@ Wick.Base = class {
   deserialize(data) {
     this._deserialize(data);
     this._cacheSerializeData(data);
+
+    // The object now shows the geometry that was saved for it. A path that was boiled is loaded
+    // with the drawing its boil started from, so the view remembers it (see Wick.Path.onLoaded).
+    if (typeof this.onLoaded === 'function') this.onLoaded();
   }
 
   /* The internal serialize method that actually creates the data. Every class that inherits from Base must have one of these. */
@@ -49618,8 +50676,11 @@ Wick.Layer = class extends Wick.Base {
       throw new Error('insertKeyframe: playheadPosition must be a positive number');
     }
     playheadPosition = Math.floor(playheadPosition);
+
+    // Already on a keyframe/frame boundary: do not duplicate it.
     var existingFrame = this.getFrameAtPlayheadPosition(playheadPosition);
     if (!existingFrame) {
+      // There is no frame at this position. Create a blank keyframe.
       var blankFrame = new Wick.Frame({
         start: playheadPosition,
         end: playheadPosition
@@ -49632,51 +50693,22 @@ Wick.Layer = class extends Wick.Base {
     if (existingFrame.start === playheadPosition) {
       return existingFrame;
     }
-    var originalEnd = existingFrame.end;
-    var splitPosition = playheadPosition - existingFrame.start + 1;
 
-    // Classic tweens interpolate Wick.Clip transformations.
-    // Wrap raw artwork before making the keyframe so scaleX/scaleY,
-    // rotation and position are stored as tweenable values.
-
-    // Ordinary keyframes should preserve drawings as drawings.
-    // Wrap artwork only when splitting an existing Classic Tween, whose
-    // transform interpolation requires a Wick.Clip target.
-
-    var splitTween = existingFrame.getActiveTween();
-    var splitTransformation = splitTween ? splitTween.transformation.copy() : null;
+    // Copy the complete frame tree so paths, clips, and nested data are
+    // independent objects instead of shared references.
     var newFrame = existingFrame.copy();
+
+    // The original frame becomes the first part of the hold.
+    var originalEnd = existingFrame.end;
     existingFrame.end = playheadPosition - 1;
-    existingFrame.tweens.slice().forEach(tween => {
-      if (tween.playheadPosition >= splitPosition) {
-        tween.remove();
-      }
-    });
-    if (splitTransformation) {
-      existingFrame.addTween(new Wick.Tween({
-        playheadPosition: existingFrame.length,
-        transformation: splitTransformation.copy()
-      }));
-    }
+
+    // The copied frame becomes the new keyframe and keeps the remainder
+    // of the original frame's duration.
     newFrame.start = playheadPosition;
     newFrame.end = originalEnd;
-    newFrame.tweens.slice().forEach(tween => {
-      if (tween.playheadPosition < splitPosition) {
-        tween.remove();
-      } else {
-        tween.playheadPosition = tween.playheadPosition - splitPosition + 1;
-      }
-    });
-    if (splitTransformation) {
-      var existingStartTween = newFrame.getTweenAtPosition(1);
-      if (existingStartTween) {
-        existingStartTween.remove();
-      }
-      newFrame.addTween(new Wick.Tween({
-        playheadPosition: 1,
-        transformation: splitTransformation.copy()
-      }));
-    }
+
+    // Do not use addFrame()/resolveGaps() here: the original and copied
+    // frames already form one continuous pair and must not be altered.
     this.addChild(newFrame);
     return newFrame;
   }
@@ -49784,7 +50816,7 @@ Wick.Layer = class extends Wick.Base {
             start: gap.start,
             end: gap.end
           });
-          this.addChild(empty);
+          this.addFrame(empty);
         } else {
           // Otherwise, extend the frame to the left to fill the gap
           frameOnLeft.end = gap.end;
@@ -49797,7 +50829,7 @@ Wick.Layer = class extends Wick.Base {
           start: gap.start,
           end: gap.end
         });
-        this.addChild(empty);
+        this.addFrame(empty);
       }
     });
   }
@@ -49807,39 +50839,23 @@ Wick.Layer = class extends Wick.Base {
    * @returns {Object[]} An array of objects with start/end positions describing gaps.
    */
   findGaps() {
-    // Scan frame intervals instead of searching the frame list once per position.
-    var frames = this.frames;
-    if (frames.length === 0) return [];
-    var maxEnd = 0;
-    frames.forEach(frame => {
-      if (frame.end > maxEnd) maxEnd = frame.end;
-    });
-    var timelineEnd = Math.floor(maxEnd);
-    if (timelineEnd < 1) return [];
-
-    // Only integer playhead positions are queried by the timeline.
-    var ranges = frames.map(frame => ({
-      start: Math.ceil(frame.start),
-      end: Math.floor(frame.end)
-    })).filter(range => {
-      return range.start <= range.end && range.end >= 1 && range.start <= timelineEnd;
-    });
-    ranges.sort((a, b) => a.start - b.start);
     var gaps = [];
-    var nextPosition = 1;
-    for (var i = 0; i < ranges.length; i++) {
-      var range = ranges[i];
-      var start = Math.max(1, range.start);
-      var end = Math.min(timelineEnd, range.end);
-      if (end < nextPosition) continue;
-      if (start > nextPosition) {
-        gaps.push({
-          start: nextPosition,
-          end: start - 1
-        });
+    var currentGap = null;
+    for (var i = 1; i <= this.length; i++) {
+      var frame = this.getFrameAtPlayheadPosition(i);
+
+      // Found the start of a gap
+      if (!frame && !currentGap) {
+        currentGap = {};
+        currentGap.start = i;
       }
-      nextPosition = Math.max(nextPosition, end + 1);
-      if (nextPosition > timelineEnd) break;
+
+      // Found the end of a gap
+      if (frame && currentGap) {
+        currentGap.end = i - 1;
+        gaps.push(currentGap);
+        currentGap = null;
+      }
     }
     return gaps;
   }
@@ -49912,21 +50928,15 @@ Wick.Project = class extends Wick.Base {
     this._isMouseDown = false;
     this._internalErrorMessages = [];
     this.soundsPlayed = []; // List of all sounds that have been played during this play through of the project.
-    this.audioScrubSounds = {};
+
     this._mouseTargets = [];
     this._keysDown = [];
     this._keysLastDown = [];
     this._currentKey = null;
     this._tickIntervalID = null;
-
-    // Graphic symbol subframe playback state (see play()/subtickGraphics()).
-    this._graphicSubtickIntervalID = null;
-    this._graphicSubtickRAF = null;
-    this._graphicSubtickRate = null;
-    this._frameStartTimestamp = null;
-    this._graphicClips = [];
-    this._renderFrameProgress = null; // set while exporting an image sequence
-
+    this._subframeFrameID = null;
+    this._lastTickTime = 0;
+    this._lastSubframeSignature = null;
     this._hideCursor = false;
     this._muted = false;
     this._publishedMode = false; // Review the publishedMode setter for rules.
@@ -50156,13 +51166,7 @@ Wick.Project = class extends Wick.Base {
     if (typeof framerate !== 'number') return;
     if (framerate < 1) framerate = 1;
     if (framerate > 9999) framerate = 9999;
-    var changed = this._framerate !== framerate;
     this._framerate = framerate;
-
-    // Keep the Graphic subframe cadence in step with the project framerate.
-    if (changed && this._playing && this.startGraphicSubframeLoop) {
-      this.startGraphicSubframeLoop();
-    }
   }
 
   /**
@@ -50874,81 +51878,15 @@ Wick.Project = class extends Wick.Base {
   }
 
   /**
-   * True if the current timeline selection contains a classic tween that can
-   * be converted into keyframes. A tween diamond counts as its parent frame.
-   * @type {boolean}
-   */
-  get canConvertSelectedFramesToKeyframes() {
-    return this.selection.getSelectedObjects('Timeline').some(object => {
-      if (object instanceof Wick.Frame) {
-        return !!(object.parentLayer && object.tweens.length > 0);
-      }
-      if (object instanceof Wick.Tween) {
-        return !!(object.parentFrame && object.parentFrame.parentLayer && object.parentFrame.tweens.length > 0);
-      }
-      return false;
-    });
-  }
-
-  /**
-   * Convert the classic tweens that own the selected timeline frames into
-   * independent keyframes. Selecting a tween selects its parent frame.
-   * @returns {Wick.Frame[]} The frames created by the conversion.
-   */
-  convertSelectedFramesToKeyframes() {
-    var framesToConvert = [];
-    this.selection.getSelectedObjects('Timeline').forEach(object => {
-      var frame = null;
-      if (object instanceof Wick.Frame) {
-        frame = object;
-      } else if (object instanceof Wick.Tween) {
-        frame = object.parentFrame;
-      }
-      if (frame && frame.parentLayer && frame.tweens.length > 0 && framesToConvert.indexOf(frame) === -1) {
-        framesToConvert.push(frame);
-      }
-    });
-    var convertedFrames = [];
-    framesToConvert.forEach(frame => {
-      convertedFrames = convertedFrames.concat(frame.convertTweenToKeyframes());
-    });
-    if (convertedFrames.length > 0) {
-      var activeTimeline = this.activeTimeline;
-      var activeLayer = this.activeLayer;
-      var playhead = activeTimeline ? activeTimeline.playheadPosition : -1;
-      var frameToSelect = convertedFrames.find(frame => {
-        return activeTimeline && frame.parentLayer === activeLayer && frame.inPosition(playhead);
-      }) || convertedFrames[0];
-      this.selection.clear();
-      if (frameToSelect && frameToSelect.parentLayer) {
-        frameToSelect.parentLayer.activate();
-        this.selection.select(frameToSelect);
-      }
-    }
-    return convertedFrames;
-  }
-
-  /**
    * Tries to create a tween if there is an empty space between tweens.
    */
   tryToAutoCreateTween() {
     var frame = this.activeFrame;
-    if (!frame || frame.tweens.length === 0) return;
-    var playheadPosition = frame.getRelativePlayheadPosition();
-    var tween = frame.getTweenAtPosition(playheadPosition);
-    var clip = frame.clips[0];
-    if (tween && clip) {
-      // We are editing an existing tween keyframe.
-      // Store the edited clip transform on that tween keyframe.
-      tween.transformation = clip.transformation.copy();
-      return;
-    }
-    if (!tween) {
-      // We are between tween keyframes.
-      // Create a new keyframe using the edited/interpolated state.
+    if (frame.tweens.length > 0 && !frame.getTweenAtPosition(frame.getRelativePlayheadPosition())) {
       frame.createTween();
     }
   }
+
   /**
    * Move the right edge of all frames right one frame.
    */
@@ -51282,69 +52220,7 @@ Wick.Project = class extends Wick.Base {
   get muted() {
     return this._muted;
   }
-  playAudioScrubSounds() {
-    if (this.playing) return;
-    this.activeTimeline.layers.forEach(layer => {
-      const frame = layer.activeFrame;
-      if (!frame) return;
-      const frameUUID = frame.uuid,
-        soundAsset = frame.sound;
-      let stopPrevSound = false,
-        startNewSound = false,
-        moveExistingSound = false;
-      if (!(layer.uuid in this.audioScrubSounds)) {
-        if (soundAsset) {
-          startNewSound = true;
-          moveExistingSound = true;
-        }
-      } else if (!soundAsset) {
-        stopPrevSound = true;
-      } else if (frameUUID === this.audioScrubSounds[layer.uuid].frameUUID) {
-        moveExistingSound = true;
-      } else {
-        stopPrevSound = true;
-        startNewSound = true;
-        moveExistingSound = true;
-      }
-      if (stopPrevSound) {
-        this.audioScrubSounds[layer.uuid].stopSound();
-      }
-      if (startNewSound) {
-        this.audioScrubSounds[layer.uuid] = {
-          frameUUID,
-          soundAsset,
-          soundID: null,
-          autostopID: null,
-          playSound(options) {
-            if (this.autostopID) {
-              clearTimeout(this.autostopID);
-              soundAsset._howl.seek(options.seekMS / 1000, this.soundID);
-            } else {
-              this.soundID = soundAsset.play(options);
-            }
-            this.autostopID = setTimeout(this.stopSound, 1000 / soundAsset.project.framerate);
-          },
-          stopSound() {
-            soundAsset.stop(this.soundID);
-            clearTimeout(this.autostopID);
-            delete soundAsset.project.audioScrubSounds[layer.uuid];
-          }
-        };
-      }
-      if (moveExistingSound) {
-        this.audioScrubSounds[layer.uuid].playSound({
-          seekMS: frame.playheadSoundOffsetMS + frame.soundStart,
-          volume: frame.soundVolume,
-          loop: frame.soundLoop
-        });
-      }
-    });
-  }
-  stopAudioScrubSounds() {
-    for (const soundObj of Object.values(this.audioScrubSounds)) {
-      soundObj.stopSound();
-    }
-  }
+
   /**
    * Should the project render black bars around the canvas area?
    * (These only show up if the size of the window/element that the project
@@ -51465,23 +52341,20 @@ Wick.Project = class extends Wick.Base {
     if (!args.onError) args.onError = () => {};
     if (!args.onBeforeTick) args.onBeforeTick = () => {};
     if (!args.onAfterTick) args.onAfterTick = () => {};
-    if (this._tickIntervalID) {
-      this.stop();
-    }
     window._scriptOnErrorCallback = args.onError;
     this._playing = true;
     this.view.paper.view.autoUpdate = false;
-    this.stopAudioScrubSounds();
     this.orderDynamicFrames();
+    if (this._tickIntervalID) {
+      this.stop();
+    }
     this.error = null;
     this.history.saveSnapshot('state-before-play');
     this.selection.clear();
+    this._startSubframeLoop();
 
     // Start tick loop
-    this._frameStartTimestamp = Date.now();
-    this.startGraphicSubframeLoop();
     this._tickIntervalID = setInterval(() => {
-      this._frameStartTimestamp = Date.now();
       args.onBeforeTick();
       this.tools.interact.determineMouseTargets();
       // console.time('tick');
@@ -51492,6 +52365,9 @@ Wick.Project = class extends Wick.Base {
       this.view.paper.view.update();
       // console.timeEnd('update');
 
+      // A logical tick just finished: restart the subframe clock.
+      this._lastTickTime = this._now();
+      this._lastSubframeSignature = this._graphicSignature(0);
       if (error) {
         this.stop();
         return;
@@ -51501,6 +52377,105 @@ Wick.Project = class extends Wick.Base {
       args.onAfterTick();
       // console.timeEnd('afterTick');
     }, 1000 / this.framerate);
+  }
+  _now() {
+    return typeof performance !== 'undefined' && performance.now ? performance.now() : Date.now();
+  }
+
+  /**
+   * Samples every Graphic Symbol at the given fraction (0 to <1) of the current focus frame, then calls
+   * `fn(saved)`, then restores the real playhead positions. Nothing is ticked: scripts, sounds and
+   * other frame-based events only ever run in tick(), once per real frame.
+   * @param {number} subframe - Fraction of the current parent frame that has elapsed.
+   * @param {function} fn - Called while the sampled positions are applied.
+   * @returns {object[]} The sampled graphic timeline records.
+   */
+  _withGraphicSubframe(subframe, fn) {
+    let focusTimeline = this.focus.timeline;
+    let saved = [{
+      timeline: focusTimeline,
+      playhead: focusTimeline._playheadPosition,
+      subframe: focusTimeline._subframe,
+      graphic: false
+    }];
+    focusTimeline._subframe = subframe;
+    this.focus._sampleGraphicSubframes(saved);
+    let graphics = saved.filter(entry => entry.graphic);
+    try {
+      if (fn) fn(graphics);
+    } finally {
+      for (let i = saved.length - 1; i >= 0; i--) {
+        let entry = saved[i];
+        let moved = entry.timeline._playheadPosition !== entry.playhead;
+        entry.timeline._playheadPosition = entry.playhead;
+        entry.timeline._subframe = entry.subframe;
+        if (moved) {
+          entry.timeline.activeFrames.forEach(frame => frame.applyTweenTransforms());
+        }
+      }
+    }
+    return graphics;
+  }
+
+  /**
+   * A string describing which internal frames all Graphic Symbols show at a given subframe.
+   * Used to skip redundant renders when nothing visible would change.
+   * @param {number} subframe
+   * @returns {string} Empty string if there are no Graphic Symbols on screen.
+   */
+  _graphicSignature(subframe) {
+    let signature = '';
+    this._withGraphicSubframe(subframe, graphics => {
+      signature = graphics.map(entry => entry.timeline.uuid + ':' + entry.timeline._playheadPosition).join('|');
+    });
+    return signature;
+  }
+
+  /**
+   * Renders the project with all Graphic Symbols positioned for a fraction of the current frame.
+   * Purely visual: does not tick and does not move any playhead permanently.
+   * @param {number} subframe - Fraction (0 to <1) of the current frame that has elapsed.
+   * @param {boolean} force - Render even if the visible graphic frames did not change.
+   * @returns {boolean} True if something was rendered.
+   */
+  renderSubframe(subframe, force) {
+    subframe = Math.min(0.999999, Math.max(0, subframe));
+    let rendered = false;
+    this._withGraphicSubframe(subframe, graphics => {
+      if (graphics.length === 0) return;
+      let signature = graphics.map(entry => entry.timeline.uuid + ':' + entry.timeline._playheadPosition).join('|');
+      if (!force && signature === this._lastSubframeSignature) return;
+      this._lastSubframeSignature = signature;
+      this.view.render();
+      this.view.paper.view.update();
+      rendered = true;
+    });
+    return rendered;
+  }
+  _startSubframeLoop() {
+    this._stopSubframeLoop();
+    if (typeof requestAnimationFrame !== 'function') return;
+    this._lastTickTime = this._now();
+    this._lastSubframeSignature = null;
+
+    // Between logical ticks, re-render on every display refresh using how far we are into the current
+    // frame. This only draws: the parent timeline still advances once per tick, at the project's framerate.
+    let loop = () => {
+      if (!this._playing) return;
+      let frameDuration = 1000 / this.framerate;
+      let subframe = (this._now() - this._lastTickTime) / frameDuration;
+      if (subframe > 0) {
+        this.renderSubframe(subframe);
+      }
+      this._subframeFrameID = requestAnimationFrame(loop);
+    };
+    this._subframeFrameID = requestAnimationFrame(loop);
+  }
+  _stopSubframeLoop() {
+    if (this._subframeFrameID && typeof cancelAnimationFrame === 'function') {
+      cancelAnimationFrame(this._subframeFrameID);
+    }
+    this._subframeFrameID = null;
   }
 
   /**
@@ -51541,201 +52516,11 @@ Wick.Project = class extends Wick.Base {
   }
 
   /**
-   * The subframe framerate used to update and render Graphic symbols while playing.
-   * Higher than the project framerate so a graphic's internal frames can appear
-   * within a single parent frame (time-splitting). Scales with the densest graphic in
-   * the project so several internal frames per parent frame are not dropped.
-   * @type {number}
-   */
-  get graphicSubtickFramerate() {
-    var samples = 1;
-    if (this._graphicClips && this._graphicClips.length) {
-      this._graphicClips.forEach(clip => {
-        var frame = clip.parentFrame;
-        var span = frame ? Math.max(1, frame.end - frame.start + 1) : 1;
-        samples = Math.max(samples, Math.ceil(Math.max(1, clip.timeline.length) / span));
-      });
-    }
-    var factor = Math.max(5, samples * 2);
-    return Math.min(240, Math.max(60, this.framerate * factor));
-  }
-
-  /**
-   * Explicit subframe progress (0..1) used while rendering an export. When null, the
-   * live playback clock (frameProgress) is used instead.
-   * @type {number|null}
-   */
-  get renderFrameProgress() {
-    return typeof this._renderFrameProgress === 'number' ? this._renderFrameProgress : null;
-  }
-  set renderFrameProgress(progress) {
-    this._renderFrameProgress = typeof progress === 'number' ? progress : null;
-  }
-
-  /**
-   * Fraction (0..1) of the current parent-frame interval that has elapsed since the
-   * last playback tick. Returns 0 when the project is not playing.
-   * @type {number}
-   */
-  get frameProgress() {
-    if (typeof this._renderFrameProgress === 'number') return this._renderFrameProgress;
-    if (!this._playing || !this._frameStartTimestamp) return 0;
-    var elapsed = Date.now() - this._frameStartTimestamp;
-    var duration = 1000 / this.framerate;
-    return Math.max(0, Math.min(0.999, elapsed / duration));
-  }
-
-  /**
-   * Starts the high-frequency Graphic symbol update loop.
-   *
-   * A timer drives the loop so graphics keep advancing even in environments where
-   * requestAnimationFrame is throttled or stalled (hidden tabs, embedded webviews,
-   * automation browsers). When rAF is available it also triggers updates, keeping
-   * the paint aligned with the display refresh. subtickGraphics() only repaints when
-   * an internal frame actually changed, so the two triggers never double-render.
-   */
-  startGraphicSubframeLoop() {
-    this.stopGraphicSubframeLoop();
-
-    // Cache the rate actually used so registration of a denser graphic can restart
-    // the loop at the required cadence.
-    this._graphicSubtickRate = this.graphicSubtickFramerate;
-    this._graphicSubtickIntervalID = setInterval(() => {
-      this.subtickGraphics();
-    }, 1000 / this._graphicSubtickRate);
-    if (typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function') {
-      var step = () => {
-        if (!this._playing) {
-          this._graphicSubtickRAF = null;
-          return;
-        }
-        this.subtickGraphics();
-        this._graphicSubtickRAF = window.requestAnimationFrame(step);
-      };
-      this._graphicSubtickRAF = window.requestAnimationFrame(step);
-    }
-  }
-
-  /**
-   * Stops the Graphic symbol subframe update loop.
-   */
-  stopGraphicSubframeLoop() {
-    if (this._graphicSubtickRAF !== null && typeof window !== 'undefined' && typeof window.cancelAnimationFrame === 'function') {
-      window.cancelAnimationFrame(this._graphicSubtickRAF);
-    }
-    this._graphicSubtickRAF = null;
-    if (this._graphicSubtickIntervalID !== null) {
-      clearInterval(this._graphicSubtickIntervalID);
-    }
-    this._graphicSubtickIntervalID = null;
-  }
-
-  /**
-   * Every graphic symbol clip that currently needs subframe updates.
-   * @returns {Wick.Clip[]}
-   */
-  getActiveGraphicClips() {
-    var clips = [];
-    this.getAllFrames().forEach(frame => {
-      frame.clips.forEach(clip => {
-        if (clip.isGraphic && clip.animationType !== 'single' && clip.onScreen) {
-          clips.push(clip);
-        }
-      });
-    });
-    return clips;
-  }
-
-  /**
-   * How many internal graphic states exist inside a single parent frame across the
-   * whole project. Used to sample exports densely enough that no internal graphic frame
-   * is silently discarded.
-   * @returns {number}
-   */
-  getGraphicSubframeSamples() {
-    var samples = 1;
-    this.getActiveGraphicClips().forEach(clip => {
-      var frame = clip.parentFrame;
-      var span = frame ? Math.max(1, frame.end - frame.start + 1) : 1;
-      var len = Math.max(1, clip.timeline.length);
-      samples = Math.max(samples, Math.ceil(len / span));
-    });
-    return Math.min(samples, 8);
-  }
-
-  /**
-   * Recomputes all active graphic symbols for a single rendered image (used by export).
-   * @param {number} progress - Subframe progress (0..1) within the current parent frame.
-   */
-  updateGraphicsForRender(progress) {
-    this._renderFrameProgress = progress;
-    this.getActiveGraphicClips().forEach(clip => clip.updateGraphicPlayback());
-  }
-
-  /**
-   * Registers a graphic symbol clip for subframe updates during playback.
-   * @param {Wick.Clip} clip
-   */
-  registerGraphicClip(clip) {
-    if (!this._graphicClips) {
-      this._graphicClips = [];
-    }
-    for (var i = 0; i < this._graphicClips.length; i++) {
-      if (this._graphicClips[i].uuid === clip.uuid) return;
-    }
-    this._graphicClips.push(clip);
-
-    // A newly registered graphic may need a denser update cadence than the one the
-    // running loop was started with.
-    if (this._playing && this._graphicSubtickRate !== this.graphicSubtickFramerate) {
-      this.startGraphicSubframeLoop();
-    }
-  }
-
-  /**
-   * Unregisters a graphic symbol clip (e.g. when it is removed from the project).
-   * @param {Wick.Clip} clip
-   */
-  unregisterGraphicClip(clip) {
-    if (!this._graphicClips) return;
-    this._graphicClips = this._graphicClips.filter(seek => seek.uuid !== clip.uuid);
-  }
-
-  /**
-   * High-frequency playback update for graphic symbols: recomputes each active
-   * graphic's internal position from the parent timeline's elapsed (fractional)
-   * time, then re-renders the canvas. Movie clips are not touched here.
-   */
-  subtickGraphics() {
-    if (!this._playing || !this._graphicClips || this._graphicClips.length === 0) return;
-
-    // Prune clips that were removed, became inactive, or left the screen.
-    this._graphicClips = this._graphicClips.filter(clip => {
-      return clip.parent && clip.project && clip.onScreen && !clip.isFocus;
-    });
-    if (this._graphicClips.length === 0) return;
-
-    // Only repaint when at least one graphic actually changed its internal frame.
-    var changed = false;
-    this._graphicClips.forEach(clip => {
-      if (clip.updateGraphicPlayback()) changed = true;
-    });
-    if (!changed) return;
-    this.view.render();
-    this.view.paper.view.update();
-  }
-
-  /**
    * Stop playing the project.
    */
   stop() {
     this._playing = false;
     this.view.paper.view.autoUpdate = true;
-    clearInterval(this._graphicSubtickIntervalID);
-    this._graphicSubtickIntervalID = null;
-    this.stopGraphicSubframeLoop();
-    this._frameStartTimestamp = null;
-    this._graphicClips = [];
 
     // Run unload scripts on all objects
     this.getAllFrames().forEach(frame => {
@@ -51747,6 +52532,7 @@ Wick.Project = class extends Wick.Base {
     this.stopAllSounds();
     clearInterval(this._tickIntervalID);
     this._tickIntervalID = null;
+    this._stopSubframeLoop();
 
     // Loading the snapshot to restore project state also moves the playhead back to where it was originally.
     // We actually don't want this, preview play should actually move the playhead after it's stopped.
@@ -51982,79 +52768,28 @@ Wick.Project = class extends Wick.Base {
     renderCopy.view.paper.view.autoUpdate = false;
     var frameImages = [];
     var numMaxFrameImages = renderCopy.focus.timeline.length;
-
-    // Graphic symbols can show several internal frames within a single parent frame.
-    // Capture that many rendered images per parent frame so export never drops them.
-    var subframeSamples = Math.max(1, Math.floor(args.subframeSamples || renderCopy.getGraphicSubframeSamples()));
-    var subframeIndex = 0;
-    var restored = false;
-    var restore = () => {
-      if (restored) return;
-      restored = true;
-      renderCopy._renderFrameProgress = null;
-      renderCopy.view.paper.view.autoUpdate = true;
-      this.view.canvasContainer = oldCanvasContainer;
-      this.view.resize();
-      this.history.loadSnapshot('before-gif-render');
-      this.publishedMode = false;
-      this.view.render();
-      window.document.body.removeChild(container);
-    };
-    var advance = () => {
-      var currentPos = renderCopy.focus.timeline.playheadPosition;
-      args.onProgress(currentPos, numMaxFrameImages);
-      if (currentPos >= numMaxFrameImages) {
-        restore();
-        args.onFinish(frameImages, subframeSamples);
-      } else {
-        var oldPlayhead = renderCopy.activeTimeline.playheadPosition;
-        renderCopy.tick();
-        renderCopy.activeTimeline.playheadPosition = oldPlayhead + 1;
-        subframeIndex = 0;
-        renderFrame();
-      }
-    };
-    var fail = error => {
-      restore();
-      if (args.onError) args.onError(error);else console.error(error);
-    };
     var renderFrame = () => {
-      // Position graphic symbols at this subframe of the current parent frame.
-      if (subframeIndex > 0) {
-        renderCopy.updateGraphicsForRender(subframeIndex / subframeSamples);
-        renderCopy.view.render();
-        renderCopy.view.paper.view.update();
-      }
-      var nextImage = () => {
-        subframeIndex++;
-        if (subframeIndex < subframeSamples) {
-          renderFrame();
-        } else {
-          advance();
-        }
-      };
-      // Streaming consumers finish processing this compressed frame before
-      // the next canvas render. GIF/image callers keep the existing API.
-      if (args.onFrame) {
-        try {
-          renderCopy.view.render();
-          renderCopy.view.paper.view.update();
-          renderCopy.view.canvas.toBlob(blob => {
-            if (!blob) {
-              fail(new Error('Failed to capture video frame'));
-              return;
-            }
-            Promise.resolve().then(() => args.onFrame(blob)).then(nextImage).catch(fail);
-          }, args.imageType);
-        } catch (error) {
-          fail(error);
-        }
-        return;
-      }
       var frameImage = new Image();
       frameImage.onload = () => {
         frameImages.push(frameImage);
-        nextImage();
+        var currentPos = renderCopy.focus.timeline.playheadPosition;
+        args.onProgress(currentPos, numMaxFrameImages);
+        if (currentPos >= numMaxFrameImages) {
+          // reset autoUpdate back to normal
+          renderCopy.view.paper.view.autoUpdate = true;
+          this.view.canvasContainer = oldCanvasContainer;
+          this.view.resize();
+          this.history.loadSnapshot('before-gif-render');
+          this.publishedMode = false;
+          this.view.render();
+          window.document.body.removeChild(container);
+          args.onFinish(frameImages);
+        } else {
+          var oldPlayhead = renderCopy.activeTimeline.playheadPosition;
+          renderCopy.tick();
+          renderCopy.activeTimeline.playheadPosition = oldPlayhead + 1;
+          renderFrame();
+        }
       };
       renderCopy.view.render();
       renderCopy.view.paper.view.update();
@@ -52291,7 +53026,7 @@ Wick.Selection = class extends Wick.Base {
    * @type {string[]}
    */
   get allAttributeNames() {
-    return ["strokeWidth", "fillColor", "strokeColor", "name", "filename", "fontSize", "fontFamily", "fontWeight", "fontStyle", "src", "frameLength", "x", "y", "originX", "originY", "width", "height", "rotation", "opacity", "sound", "soundVolume", "soundStart", "identifier", "easingType", "fullRotations", "scaleX", "scaleY", "animationType", "singleFrameNumber", "isSynced", "isGraphic"];
+    return ["strokeWidth", "fillColor", "strokeColor", "name", "filename", "fontSize", "fontFamily", "fontWeight", "fontStyle", "src", "frameLength", "x", "y", "originX", "originY", "width", "height", "rotation", "opacity", "sound", "soundVolume", "soundStart", "identifier", "easingType", "fullRotations", "scaleX", "scaleY", "animationType", "singleFrameNumber", "isSynced", "isGraphic", "boilSettings", "boilAmount", "boilSmoothing"];
   }
 
   /**
@@ -52807,14 +53542,16 @@ Wick.Selection = class extends Wick.Base {
       this.getSelectedObject().isSynced = syncBool;
     }
   }
+
   /**
-   * Graphic Symbol setting for a selected clip.
+   * Determines if a clip is a Graphic Symbol (its timeline is driven by the parent timeline).
    */
   get isGraphic() {
     if (this.selectionType === "clip") {
       return this.getSelectedObject().isGraphic;
+    } else {
+      return false;
     }
-    return false;
   }
   set isGraphic(graphicBool) {
     if (typeof graphicBool !== "boolean") return;
@@ -53047,6 +53784,105 @@ Wick.Selection = class extends Wick.Base {
     return this._setSingleAttribute('fullRotations', fullRotations);
   }
 
+  /* ----------------------------------------------------------------------------------- */
+  /* Line Boil                                                                           */
+  /* ----------------------------------------------------------------------------------- */
+
+  /**
+   * The Line Boil settings of the selection. When several paths with different settings are
+   * selected, the most common setting is reported.
+   * @type {object} {enabled, amount, smoothing}
+   */
+  get boilSettings() {
+    var paths = this.getSelectedObjects('Path');
+    if (paths.length === 0) {
+      var defaults = Wick.Boiling.DEFAULT_SETTINGS;
+      return {
+        enabled: false,
+        amount: defaults.amount,
+        smoothing: defaults.smoothing
+      };
+    }
+    return this._mostCommonPathSetting(path => path.boilSettings);
+  }
+
+  /**
+   * Set the full Line Boil settings of every selected path, in one undoable step.
+   * @param {object} boilSettings - {enabled, amount, smoothing}
+   */
+  set boilSettings(boilSettings) {
+    this.getSelectedObjects('Path').forEach(path => {
+      path.boilSettings = boilSettings;
+    });
+  }
+
+  /**
+   * True if the Line Boil is enabled on the selection.
+   * This is a setting: changing it never changes any geometry. The boil itself is applied by
+   * Wick.Selection.boil().
+   * @type {boolean}
+   */
+  get boiling() {
+    return this._mostCommonPathSetting(path => path.boiled);
+  }
+
+  /**
+   * How far the vector points of the selection are moved by the Line Boil. (0 - 10)
+   * @type {number}
+   */
+  get boilAmount() {
+    return this._mostCommonPathSetting(path => path.boilAmount);
+  }
+  set boilAmount(boilAmount) {
+    this._setSingleAttribute('boilAmount', boilAmount);
+  }
+
+  /**
+   * The smoothing of the Line Boil on the selection. (0 - 100, lower = more irregular)
+   * @type {number}
+   */
+  get boilSmoothing() {
+    return this._mostCommonPathSetting(path => path.boilSmoothing);
+  }
+  set boilSmoothing(boilSmoothing) {
+    this._setSingleAttribute('boilSmoothing', boilSmoothing);
+  }
+
+  /**
+   * Boil the selected paths, now.
+   *
+   * This is the only operation that changes geometry for the Line Boil: it is exactly what the
+   * "Boil!" button in the Inspector does. Selecting paths, changing settings and redrawing never
+   * boil anything.
+   * @param {string} [actionName] - Name of the undo step.
+   * @returns {Wick.Path[]} The paths that were boiled.
+   */
+  boil(actionName) {
+    return Wick.Path.boil(this.getSelectedObjects('Path'), actionName);
+  }
+
+  /**
+   * Returns the most common value of a per-path Line Boil setting in the selection.
+   * @param {function} getter - Called with each selected path.
+   */
+  _mostCommonPathSetting(getter) {
+    var paths = this.getSelectedObjects('Path');
+    if (paths.length === 0) return undefined;
+    var counts = {};
+    var values = {};
+    paths.forEach(path => {
+      var value = getter(path);
+      var key = JSON.stringify(value);
+      values[key] = value;
+      counts[key] = (counts[key] || 0) + 1;
+    });
+    var bestKey = null;
+    Object.keys(counts).forEach(key => {
+      if (bestKey === null || counts[key] > counts[bestKey]) bestKey = key;
+    });
+    return values[bestKey];
+  }
+
   /**
    * The filename of the selected asset. Read only.
    * @type {string}
@@ -53131,27 +53967,17 @@ Wick.Selection = class extends Wick.Base {
         y: selectedObject.transformation.y
       };
     } else {
-      // Paths and multiple selections use an unrotated transform widget.
+      // Path selected or multiple objects selected: Reset rotation and use center for pivot point
       this._widgetRotation = 0;
-      var selectedBounds = this.view._getSelectedObjectsBounds();
-      if (this.numObjects === 1 && selectedObject instanceof Wick.Path && Array.isArray(selectedObject.pivot) && selectedObject.view && selectedObject.view.item) {
-        var localPivot = new paper.Point(selectedObject.pivot[0], selectedObject.pivot[1]);
-        var globalPivot = selectedObject.view.item.localToGlobal(localPivot);
-        this._pivotPoint = {
-          x: globalPivot.x,
-          y: globalPivot.y
-        };
-      } else {
-        var boundsCenter = selectedBounds.center;
-        this._pivotPoint = {
-          x: boundsCenter.x,
-          y: boundsCenter.y
-        };
-      }
+      var boundsCenter = this.view._getSelectedObjectsBounds().center;
+      this._pivotPoint = {
+        x: boundsCenter.x,
+        y: boundsCenter.y
+      };
 
       // Always pull original size values.
-      this._originalWidth = selectedBounds.width;
-      this._originalHeight = selectedBounds.height;
+      this._originalWidth = this.view._getSelectedObjectsBounds().width;
+      this._originalHeight = this.view._getSelectedObjectsBounds().height;
     }
   }
 
@@ -53263,6 +54089,7 @@ Wick.Timeline = class extends Wick.Base {
   constructor(args) {
     super(args);
     this._playheadPosition = 1;
+    this._subframe = 0; // Transient fraction (0..1) of the current frame that has elapsed. Only used for visual subframe sampling; never serialized.
     this._activeLayerIndex = 0;
     this._playing = true;
     this._fillGapsMethod = localStorage.getItem('wickEditorFillGapsMethod') || "auto_extend";
@@ -53298,6 +54125,23 @@ Wick.Timeline = class extends Wick.Base {
    */
   get playheadPosition() {
     return this._playheadPosition;
+  }
+
+  /**
+   * The fraction (0 to <1) of the current frame that has elapsed. This is only non-zero while
+   * the project is sampling Graphic Symbols between ticks, and is never saved.
+   * @type {number}
+   */
+  get subframe() {
+    return this._subframe;
+  }
+
+  /**
+   * The playhead position including the fractional part, e.g. 3.5 is halfway through frame 3.
+   * @type {number}
+   */
+  get fractionalPlayheadPosition() {
+    return this._playheadPosition + this._subframe;
   }
   set playheadPosition(playheadPosition) {
     let changed = this._playheadPosition !== playheadPosition; // Automatically clear selection when any playhead in the project moves
@@ -53780,7 +54624,7 @@ Wick.Tween = class extends Wick.Base {
     var t = Wick.Tween._calculateTimeValue(tweenA, tweenB, playheadPosition);
 
     // Interpolate every transformation attribute using the t value
-    ["x", "y", "scaleX", "scaleY", "rotation", "skewX", "skewY", "opacity"].forEach(propName => {
+    ["x", "y", "scaleX", "scaleY", "rotation", "opacity"].forEach(propName => {
       var tweenFn = tweenA._getTweenFunction();
       var tt = tweenFn(t);
       var valA = tweenA.transformation[propName];
@@ -53981,7 +54825,11 @@ Wick.Path = class extends Wick.Base {
     this._fontWeight = 400;
     this._isPlaceholder = args.isPlaceholder;
     this._originalStyle = null;
-    this._pivot = args.pivot || null;
+
+    // Line Boil settings (see Wick.Boiling). Boiling is a manual operation (Wick.Path.boil) that
+    // bakes the deformed geometry into this path's json, so rendering never changes geometry.
+    this._boilSettings = Wick.Boiling.normalizedSettings(args.boilSettings);
+    this._boiled = !!args.boiled;
     if (args.path) {
       this.json = args.path.exportJSON({
         asString: false
@@ -54033,23 +54881,6 @@ Wick.Path = class extends Wick.Base {
   get classname() {
     return 'Path';
   }
-
-  /**
-   * Optional local pivot used by the transform widget.
-   * Stored separately from path JSON so it survives deselection and reload.
-   */
-  get pivot() {
-    return this._pivot ? this._pivot.slice() : null;
-  }
-  set pivot(value) {
-    if (Array.isArray(value) && value.length >= 2 && Number.isFinite(Number(value[0])) && Number.isFinite(Number(value[1]))) {
-      this._pivot = [Number(value[0]), Number(value[1])];
-    } else if (value && typeof value === 'object' && Number.isFinite(Number(value.x)) && Number.isFinite(Number(value.y))) {
-      this._pivot = [Number(value.x), Number(value.y)];
-    } else {
-      this._pivot = null;
-    }
-  }
   _serialize(args) {
     var data = super._serialize(args);
     data.json = this.json;
@@ -54074,7 +54905,9 @@ Wick.Path = class extends Wick.Base {
     data.fontStyle = this._fontStyle;
     data.fontWeight = this._fontWeight;
     data.isPlaceholder = this._isPlaceholder;
-    data.pivot = this._pivot;
+    // The boil is already baked into data.json, only its settings need to be saved with it.
+    data.boilSettings = Wick.Boiling.normalizedSettings(this._boilSettings);
+    data.boiled = !!this._boiled;
     return data;
   }
   _deserialize(data) {
@@ -54083,7 +54916,19 @@ Wick.Path = class extends Wick.Base {
     this._fontStyle = data.fontStyle || 'normal';
     this._fontWeight = data.fontWeight || 400;
     this._isPlaceholder = data.isPlaceholder;
-    this._pivot = data.pivot || null;
+    this._boilSettings = Wick.Boiling.normalizedSettings(data.boilSettings);
+    this._boiled = !!data.boiled;
+    this.needReimport = true;
+  }
+
+  /**
+   * Called once a path that was loaded from a project is in place.
+   *
+   * A loaded path shows the geometry that is saved in the project (see Wick.Path.json), which is
+   * the drawing its boil started from, so the view remembers it right away.
+   */
+  onLoaded() {
+    if (this.isBoiled && this.boilAmount > 0) Wick.Boiling.restoreView(this);
   }
 
   /**
@@ -54118,6 +54963,186 @@ Wick.Path = class extends Wick.Base {
     this._json = json;
     this.needReimport = true;
     this.view.render();
+  }
+
+  /**
+   * Replace the source geometry and show it in the view right away.
+   *
+   * Unlike setting `json` this does not wait for the next render, so the view never draws geometry
+   * that belongs to a different state of the path (this is what the Line Boil uses, see
+   * Wick.Path.boil).
+   * @param {object} json - The new source json.
+   * @param {paper.Item|null} item - An item that already has been drawn from the new geometry (its
+   * points are moved onto the item the view imports, so the drawing does not jump on screen).
+   * @param {object|null} originalJSON - The geometry this one was derived from (i.e. before the
+   * Line Boil was applied). It is remembered by the view so tools can save edits to the item on
+   * screen without ever picking up the boil.
+   * @param {object|null} pose - The pose the given geometry was boiled at (remembered with it).
+   */
+  setJSONPreservingView(json, item, originalJSON, pose) {
+    this._json = Wick.Boiling._cloneJSON(json);
+    this.needReimport = true;
+    var view = this.view;
+    var existing = view._item;
+    var isPath = existing && existing.className === 'Path' && item && item.className === 'Path';
+    view.render();
+
+    // The imported item holds the exact values, moving the on screen points avoids a jump for
+    // items that are shown anyway (the canvas and the selection widget both draw them).
+    if (isPath && view._item && view._item !== existing && item.segments.length === view._item.segments.length) {
+      view._item.segments.forEach((segment, i) => segment.point.set(item.segments[i].point));
+    }
+    if (view._item && view._item.data) {
+      view._item.data.wickBoilSource = originalJSON || null;
+      view._item.data.wickBoilSourcePose = originalJSON ? pose || null : null;
+    }
+  }
+
+  /**
+   * Line Boil settings for this path.
+   * { enabled: boolean, amount: 0-10, smoothing: 0-100 }
+   * The boil only moves the points of vector geometry (paths and compound paths), it has no
+   * effect on rasters, text or shapes.
+   * @type {object}
+   */
+  get boilSettings() {
+    return Wick.Boiling.normalizedSettings(this._boilSettings);
+  }
+  set boilSettings(boilSettings) {
+    var settings = Wick.Boiling.normalizedSettings(boilSettings);
+    this._boilSettings = settings;
+  }
+
+  /**
+   * Persist a single boil setting, keeping the other two as they were.
+   * @param {string} key - enabled, amount or smoothing
+   * @param {*} value
+   */
+  _writeBoilSetting(key, value) {
+    var settings = Wick.Boiling.normalizedSettings(this._boilSettings);
+    settings[key] = value;
+    this._boilSettings = Wick.Boiling.normalizedSettings(settings);
+  }
+
+  /**
+   * Enable or disable the Line Boil on this path without touching amount/smoothing.
+   * @type {boolean}
+   */
+  get boiled() {
+    return this.boilSettings.enabled;
+  }
+  set boiled(boiled) {
+    this._writeBoilSetting('enabled', !!boiled);
+  }
+
+  /**
+   * Amount of Line Boil (how far the vector points may move).
+   * @type {number}
+   */
+  get boilAmount() {
+    return this.boilSettings.amount;
+  }
+  set boilAmount(amount) {
+    this._writeBoilSetting('amount', amount);
+  }
+
+  /**
+   * Smoothing of Line Boil. Lower values give more interesting / irregular results.
+   * @type {number}
+   */
+  get boilSmoothing() {
+    return this.boilSettings.smoothing;
+  }
+  set boilSmoothing(smoothing) {
+    this._writeBoilSetting('smoothing', smoothing);
+  }
+
+  /**
+   * A stable number derived from this path's UUID which offsets its boil in time.
+   * @type {number}
+   */
+  get boilSeed() {
+    if (this._boilSeedUUID !== this._uuid) {
+      var uuid = String(this._uuid || '');
+      var seed = 0;
+      for (var i = 0; i < uuid.length; i++) {
+        seed = Math.imul(seed, 31) + uuid.charCodeAt(i) | 0;
+      }
+      this._boilSeed = Math.abs(seed) % 997;
+      this._boilSeedUUID = this._uuid;
+    }
+    return this._boilSeed;
+  }
+
+  /**
+   * Is the Line Boil baked into this path's geometry?
+   * Line Boiling is a manual, one time operation: it is never applied by selecting a path or by
+   * rendering the canvas, only by Wick.Path.boil().
+   * @type {boolean}
+   */
+  get isBoiled() {
+    return !!this._boiled;
+  }
+
+  /**
+   * Apply the Line Boil to this path.
+   *
+   * This is the only place where a boil is applied. The boiled geometry is calculated from the
+   * path's original geometry (never from a previous boil), so boiling a path again re-derives the
+   * result instead of stacking offsets on top of each other, and boiling a path that is already
+   * boiled simply replaces its boil.
+   * @param {string} [actionName] - Name of the undo step that contains this boil.
+   * @returns {Wick.Path[]} The paths that were boiled.
+   */
+  boil(actionName) {
+    return Wick.Path.boil(this, actionName);
+  }
+
+  /**
+   * Apply the Line Boil to one or more paths as a single undoable action.
+   *
+   * The result is ordinary path geometry: it is saved with the project, can be selected, edited and
+   * exported like any other drawing, and is restored by undo.
+   * @param {Wick.Path[]|Wick.Path} paths
+   * @param {string} [actionName]
+   * @returns {Wick.Path[]} The paths that were boiled.
+   */
+  static boil(paths, actionName) {
+    if (!Array.isArray(paths)) paths = [paths];
+    paths = paths.filter(path => path && path instanceof Wick.Path);
+    if (paths.length === 0) return [];
+    var project = paths[0].project;
+    if (!project) return [];
+    var pose = Wick.Boiling.poseFor(project);
+    var changed = [];
+    paths.forEach(path => {
+      if (!path.isBoilable) return;
+      if (path.project !== project) return;
+      var json = Wick.Boiling.boiledJSON(path, pose);
+      var applied = Wick.Boiling.applyBoiledJSON(path, json);
+      path._boiled = applied && path.boilAmount > 0;
+      changed.push(path);
+    });
+    if (changed.length === 0) return [];
+    changed.forEach(path => {
+      path._boilSettings = Wick.Boiling.normalizedSettings(Object.assign({}, path.boilSettings, {
+        enabled: path._boiled
+      }));
+    });
+    if (actionName !== false) {
+      project.history.pushState(Wick.History.StateType.ONLY_VISIBLE_OBJECTS, actionName || 'Line Boil');
+    }
+    return changed;
+  }
+
+  /**
+   * The paper.js json that should be used to draw this path.
+   * This is the path's own geometry (the boil is baked in when it is applied), so the drawing never
+   * changes on its own.
+   * @returns {object}
+   */
+  get viewJSON() {
+    return this.json;
   }
 
   /**
@@ -54290,9 +55315,17 @@ Wick.Path = class extends Wick.Base {
 
   /**
    * Update the JSON of the path based on the path on the view.
+   *
+   * This is how the tools (pencil, shapes, text, transforms, ...) save their edits. If the Line
+   * Boil is on, the view holds boiled geometry, so only the edit itself is written to the source
+   * json and the boil stays out of the data (see Wick.Boiling.mergeViewIntoSource).
    */
   updateJSON() {
-    this.json = this.view.exportJSON();
+    if (!this.view._item) {
+      this.needReimport = true;
+      return;
+    }
+    this.json = Wick.Boiling.mergeViewIntoSource(this.view._item, this.json);
   }
 
   /**
@@ -54429,6 +55462,14 @@ Wick.Path = class extends Wick.Base {
   }
   get isPlaceholder() {
     return this._isPlaceholder;
+  }
+
+  /**
+   * Can the Line Boil move the points of this path?
+   * @type {boolean}
+   */
+  get isBoilable() {
+    return Wick.Boiling.isDeformableJSON(this.json);
   }
 };
 /*
@@ -56733,328 +57774,34 @@ Wick.Frame = class extends Wick.Tickable {
    * Automatically creates a tween at the current playhead position. Converts all objects into one clip if needed.
    */
   createTween() {
-    // Classic tweens always begin at the first frame of the span.
-    var playheadPosition = 1;
+    // Don't make a tween if one already exits
+    var playheadPosition = this.getRelativePlayheadPosition();
     if (this.getTweenAtPosition(playheadPosition)) {
       return;
     }
-    var getDrawableBounds = function (frame) {
-      if (!frame.drawable.length) return null;
-      return frame.project.selection.view._getObjectsBounds(frame.drawable);
-    };
 
-    // Raw Wick paths store scale/rotation/skew in their geometry. Sample their
-    // anchors before wrapping either keyframe in a Clip so those transforms can
-    // be reconstructed as a classic-tween endpoint when the geometry is affine.
-    var getRawPathPoints = function (frame) {
-      return frame.paths.filter(path => !path.isPlaceholder).map(path => {
-        var points = [];
-        var visitItem = function (item) {
-          if (!item) return;
-          if (item.segments && item.segments.length) {
-            item.segments.forEach(segment => {
-              var point = item.localToGlobal(segment.point);
-              points.push({
-                x: point.x,
-                y: point.y
-              });
-            });
-          } else if (item.children) {
-            item.children.forEach(visitItem);
-          }
-        };
-        visitItem(path.view.item);
-        return points;
+    // If more than one object exists on the frame, or if there is only one path, create a clip from those objects
+    var clips = this.clips;
+    var paths = this.paths;
+    if (clips.length === 0 && paths.length === 1 || clips.length + paths.length > 1) {
+      var allDrawables = paths.concat(clips);
+      var center = this.project.selection.view._getObjectsBounds(allDrawables).center;
+      var clip = new Wick.Clip({
+        transformation: new Wick.Transformation({
+          x: center.x,
+          y: center.y
+        })
       });
-    };
-    var inferAffineTweenTransformation = function (sourcePaths, targetPaths, center, bounds) {
-      if (!sourcePaths.length || sourcePaths.length !== targetPaths.length) return null;
-      var pairs = [];
-      for (var pathIndex = 0; pathIndex < sourcePaths.length; pathIndex++) {
-        var sourcePoints = sourcePaths[pathIndex];
-        var targetPoints = targetPaths[pathIndex];
-        if (!sourcePoints.length || sourcePoints.length !== targetPoints.length) return null;
-        for (var pointIndex = 0; pointIndex < sourcePoints.length; pointIndex++) {
-          pairs.push({
-            source: sourcePoints[pointIndex],
-            target: targetPoints[pointIndex]
-          });
-        }
-      }
-      if (pairs.length < 3) return null;
+      this.addClip(clip);
+      clip.addObjects(allDrawables);
+    }
 
-      // Find three non-collinear source anchors for an affine fit.
-      var p0 = pairs[0].source;
-      var p1Index = -1;
-      var farthestDistance = 0;
-      for (var i = 1; i < pairs.length; i++) {
-        var dx = pairs[i].source.x - p0.x;
-        var dy = pairs[i].source.y - p0.y;
-        var distance = dx * dx + dy * dy;
-        if (distance > farthestDistance) {
-          farthestDistance = distance;
-          p1Index = i;
-        }
-      }
-      if (p1Index < 0) return null;
-      var p1 = pairs[p1Index].source;
-      var dx1 = p1.x - p0.x;
-      var dy1 = p1.y - p0.y;
-      var p2Index = -1;
-      var largestCross = 0;
-      for (var j = 1; j < pairs.length; j++) {
-        if (j === p1Index) continue;
-        var dx2Candidate = pairs[j].source.x - p0.x;
-        var dy2Candidate = pairs[j].source.y - p0.y;
-        var cross = Math.abs(dx1 * dy2Candidate - dx2Candidate * dy1);
-        if (cross > largestCross) {
-          largestCross = cross;
-          p2Index = j;
-        }
-      }
-      if (p2Index < 0 || largestCross < 1e-7) return null;
-      var p2 = pairs[p2Index].source;
-      var q0 = pairs[0].target;
-      var q1 = pairs[p1Index].target;
-      var q2 = pairs[p2Index].target;
-      var dx2 = p2.x - p0.x;
-      var dy2 = p2.y - p0.y;
-      var determinant = dx1 * dy2 - dx2 * dy1;
-      if (Math.abs(determinant) < 1e-9) return null;
-      var qdx1 = q1.x - q0.x;
-      var qdx2 = q2.x - q0.x;
-      var qdy1 = q1.y - q0.y;
-      var qdy2 = q2.y - q0.y;
-      var a = (qdx1 * dy2 - qdx2 * dy1) / determinant;
-      var c = (dx1 * qdx2 - dx2 * qdx1) / determinant;
-      var b = (qdy1 * dy2 - qdy2 * dy1) / determinant;
-      var d = (dx1 * qdy2 - dx2 * qdy1) / determinant;
-      var tx = q0.x - a * p0.x - c * p0.y;
-      var ty = q0.y - b * p0.x - d * p0.y;
-
-      // Reject the fit if the destination was redrawn rather than uniformly
-      // transformed. This keeps unrelated poses from becoming a bogus shear.
-      var squaredError = 0;
-      pairs.forEach(pair => {
-        var predictedX = a * pair.source.x + c * pair.source.y + tx;
-        var predictedY = b * pair.source.x + d * pair.source.y + ty;
-        var errorX = predictedX - pair.target.x;
-        var errorY = predictedY - pair.target.y;
-        squaredError += errorX * errorX + errorY * errorY;
-      });
-      var rmsError = Math.sqrt(squaredError / pairs.length);
-      var diagonal = bounds ? Math.sqrt(bounds.width * bounds.width + bounds.height * bounds.height) : 0;
-      if (rmsError > Math.max(0.75, diagonal * 0.025)) return null;
-
-      // Decompose the fitted affine matrix into scale, rotation, and horizontal
-      // skew. Paper.js applies skew after scale/rotation in View.Clip.
-      var scaleX = Math.sqrt(a * a + b * b);
-      var linearDeterminant = a * d - b * c;
-      if (!Number.isFinite(scaleX) || scaleX < 1e-7 || Math.abs(linearDeterminant) < 1e-9) return null;
-      var scaleY = linearDeterminant / scaleX;
-      var rotation = Math.atan2(b, a) * 180 / Math.PI;
-      var skewX = Math.atan((a * c + b * d) / (scaleX * scaleX)) * 180 / Math.PI;
-      return new Wick.Transformation({
-        x: a * center.x + c * center.y + tx,
-        y: b * center.x + d * center.y + ty,
-        scaleX: scaleX,
-        scaleY: scaleY,
-        rotation: rotation,
-        skewX: skewX,
-        skewY: 0,
-        opacity: 1
-      });
-    };
-    var startBounds = getDrawableBounds(this);
-    var startPathPoints = getRawPathPoints(this);
-    var startWasRawPathGeometry = this.clips.length === 0 && this.paths.length > 0;
-    var startCenter = startBounds ? startBounds.center : {
-      x: 0,
-      y: 0
-    };
-
-    // Make a frame tweenable by wrapping multiple drawables, or a single
-    // path, inside one clip.
-    var ensureTweenClip = function (frame) {
-      var clips = frame.clips;
-      var paths = frame.paths;
-      if (clips.length === 0 && paths.length === 1 || clips.length + paths.length > 1) {
-        var allDrawables = paths.concat(clips);
-        var center = frame.project.selection.view._getObjectsBounds(allDrawables).center;
-        var clip = new Wick.Clip({
-          transformation: new Wick.Transformation({
-            x: center.x,
-            y: center.y
-          })
-        });
-        frame.addClip(clip);
-        clip.addObjects(allDrawables);
-      }
-      return frame.clips[0] || null;
-    };
-    var clip = ensureTweenClip(this);
-    var startTransformation = clip ? clip.transformation.copy() : new Wick.Transformation();
-
-    // Create the starting tween at relative position 1.
+    // Create the tween (if there's not already a tween at the current playhead position)
+    var clip = this.clips[0];
     this.addTween(new Wick.Tween({
       playheadPosition: playheadPosition,
-      transformation: startTransformation
+      transformation: clip ? clip.transformation.copy() : new Wick.Transformation()
     }));
-
-    // Find the keyframe immediately after this frame span.
-    // Keep that keyframe intact: it is the destination pose.
-    var nextFrame = this.parentLayer.frames.find(function (frame) {
-      return frame.start === this.end + 1 && frame.length === 1 && frame.contentful;
-    }, this);
-    if (nextFrame) {
-      // Snapshot target geometry before ensureTweenClip wraps paths in a Clip.
-      var destinationBounds = getDrawableBounds(nextFrame);
-      var destinationPathPoints = getRawPathPoints(nextFrame);
-      var destinationWasRawPathGeometry = nextFrame.clips.length === 0 && nextFrame.paths.length > 0;
-      var affineTransformation = null;
-      if (startWasRawPathGeometry && destinationWasRawPathGeometry) {
-        affineTransformation = inferAffineTweenTransformation(startPathPoints, destinationPathPoints, startCenter, startBounds);
-      }
-      var nextClip = ensureTweenClip(nextFrame);
-      if (nextClip) {
-        var endTransformation = nextClip.transformation.copy();
-        if (affineTransformation) {
-          // This preserves position, squash/stretch, rotation, and skew
-          // that Wick had baked into the destination path geometry.
-          endTransformation = affineTransformation;
-        } else if (destinationWasRawPathGeometry && startBounds && destinationBounds) {
-          // Fallback for images/text/redrawn paths that cannot be point-matched.
-          // Infer squash/stretch from the frame bounds.
-          if (startBounds.width > 0 && destinationBounds.width > 0) {
-            endTransformation.scaleX = startTransformation.scaleX * destinationBounds.width / startBounds.width;
-          }
-          if (startBounds.height > 0 && destinationBounds.height > 0) {
-            endTransformation.scaleY = startTransformation.scaleY * destinationBounds.height / startBounds.height;
-          }
-        }
-        this.addTween(new Wick.Tween({
-          playheadPosition: this.length,
-          transformation: endTransformation
-        }));
-      }
-    }
-  }
-
-  /**
-   * Convert this frame's classic tween into independent keyframes.
-   *
-   * Every playhead position covered by the tween becomes its own one-frame
-   * keyframe with a deep copy of the original artwork. The tweened transform
-   * is baked onto the clips of each copy, so the animation looks the same
-   * without needing the tween. Holds before the first tween anchor and after
-   * the last one are kept as holds.
-   *
-   * All tweens belonging to this frame are removed. Frames, layers, and tweens
-   * outside this frame are left untouched. Frame metadata (identifier, sound,
-   * scripts) is kept only on the first resulting frame so it does not repeat.
-   *
-   * @returns {Wick.Frame[]} The frames that replaced this frame.
-   */
-  convertTweenToKeyframes() {
-    if (!this.parentLayer) return [];
-    var sourceFrame = this;
-    var layer = this.parentLayer;
-    var originalStart = this.start;
-    var originalEnd = this.end;
-    var sourceTweens = this.tweens.slice().sort(function (a, b) {
-      return a.playheadPosition - b.playheadPosition;
-    });
-    if (sourceTweens.length === 0 || originalEnd < originalStart) return [];
-    var firstTween = sourceTweens[0];
-    var lastTween = sourceTweens[sourceTweens.length - 1];
-    var tweenStart = originalStart + firstTween.playheadPosition - 1;
-    var tweenEnd = originalStart + lastTween.playheadPosition - 1;
-
-    // Sample the same interpolation getActiveTween() uses at render time,
-    // but without depending on the live playhead position.
-    var sampleTween = function (relativePosition) {
-      var exact = sourceTweens.find(function (tween) {
-        return tween.playheadPosition === relativePosition;
-      });
-      if (exact) return exact;
-      var before = null;
-      var after = null;
-      sourceTweens.forEach(function (tween) {
-        if (tween.playheadPosition < relativePosition) before = tween;
-        if (!after && tween.playheadPosition > relativePosition) after = tween;
-      });
-      if (before && after) {
-        return Wick.Tween.interpolate(before, after, relativePosition);
-      }
-      return after || before;
-    };
-    var createdFrames = [];
-    var isFirstFrame = true;
-    var createBakedFrame = function (start, end, relativePosition) {
-      var keyframe = sourceFrame.copy();
-      keyframe.start = start;
-      keyframe.end = end;
-
-      // The copy owns independent copies of every child, so dropping its
-      // tween children does not affect the source frame or other frames.
-      keyframe.removeAllTweens();
-      var pose = sampleTween(relativePosition);
-      if (pose) {
-        keyframe.clips.forEach(function (clip) {
-          // Set the stored transform directly. The public setter also
-          // rewrites the tween at the current playhead, but this
-          // keyframe is detached and its tweens have been removed.
-          clip._transformation = pose.transformation.copy();
-        });
-      }
-
-      // A label, sound, or script should not be duplicated onto every
-      // baked frame: keep them on the frame that still starts the span.
-      if (!isFirstFrame) {
-        keyframe.identifier = null;
-        keyframe.removeSound();
-        keyframe.scripts.slice().forEach(function (script) {
-          keyframe.removeScript(script.name);
-        });
-        keyframe.addScript('default', '');
-      }
-      isFirstFrame = false;
-      createdFrames.push(keyframe);
-      return keyframe;
-    };
-
-    // Preserve the original pre-tween hold, if there is one.
-    if (tweenStart > originalStart) {
-      createBakedFrame(originalStart, tweenStart - 1, firstTween.playheadPosition);
-    }
-
-    // Bake each frame between the first and last tween anchor, inclusive.
-    for (var timelinePosition = tweenStart; timelinePosition <= tweenEnd; timelinePosition++) {
-      var relativePosition = timelinePosition - originalStart + 1;
-      createBakedFrame(timelinePosition, timelinePosition, relativePosition);
-    }
-
-    // Preserve the post-tween hold, if there is one, at the ending pose.
-    if (tweenEnd < originalEnd) {
-      createBakedFrame(tweenEnd + 1, originalEnd, lastTween.playheadPosition);
-    }
-
-    // The tween has been baked into the copies, so the original frame no
-    // longer needs it. Remove the tween before detaching the source frame,
-    // since Tween.remove() relies on its parent frame.
-    sourceFrame.removeAllTweens();
-
-    // The generated ranges exactly cover the old frame. Avoid addFrame(),
-    // overlap resolution, and gap filling because they could modify frames
-    // outside the converted span.
-    layer.removeChild(sourceFrame);
-    createdFrames.forEach(function (frame) {
-      layer.addChild(frame);
-    });
-    layer._children.sort(function (a, b) {
-      return a.start - b.start;
-    });
-    return createdFrames;
   }
 
   /**
@@ -57340,12 +58087,9 @@ Wick.Clip = class extends Wick.Tickable {
     this._singleFrameNumber = 1; // Default to 1, this value is only used if the animation type is single
     this._playedOnce = false;
     this._isSynced = false;
-    this._isGraphic = args.isGraphic === true;
-    this._lastGraphicElapsed = null; // runtime-only tracking of parent elapsed time (not serialized)
-    this._lastGraphicParentPos = null; // runtime-only: last parent playhead this graphic synced to
+    this._isGraphic = false; // Graphic symbol mode: internal timeline is driven by the parent timeline (with subframe sampling).
 
     this._transformation = args.transformation || new Wick.Transformation();
-    this._pivot = args.pivot || [0, 0];
     this.cursor = 'default';
     this._isClone = false;
     this._sourceClipUUID = null;
@@ -57360,7 +58104,6 @@ Wick.Clip = class extends Wick.Tickable {
   _serialize(args) {
     var data = super._serialize(args);
     data.transformation = this.transformation.values;
-    data.pivot = this._pivot;
     data.timeline = this._timeline;
     data.animationType = this._animationType;
     data.singleFrameNumber = this._singleFrameNumber;
@@ -57372,13 +58115,13 @@ Wick.Clip = class extends Wick.Tickable {
   _deserialize(data) {
     super._deserialize(data);
     this.transformation = new Wick.Transformation(data.transformation);
-    this.pivot = data.pivot || [0, 0];
     this._timeline = data.timeline;
     this._animationType = data.animationType || 'loop';
     this._singleFrameNumber = data.singleFrameNumber || 1;
     this._assetSourceUUID = data.assetSourceUUID;
     this._isSynced = data.isSynced;
-    this._isGraphic = data.isGraphic === true;
+    this._isGraphic = data.isGraphic === true; // Old projects have no isGraphic: default to off.
+
     this._playedOnce = false;
     this._clones = [];
   }
@@ -57407,12 +58150,98 @@ Wick.Clip = class extends Wick.Tickable {
   }
 
   /**
+   * True if the clip is a Graphic Symbol: its internal timeline is driven by the position
+   * (and fractional time) of the parent timeline instead of playing on its own.
+   * The animationType decides how it plays: 'loop', 'playOnce', or 'single' (shows singleFrameNumber only).
+   * @type {boolean}
+   */
+  get isGraphic() {
+    return this._isGraphic && !this.isRoot;
+  }
+  set isGraphic(bool) {
+    if (!(typeof bool === 'boolean')) {
+      return;
+    }
+    this._isGraphic = bool;
+    if (this.animationType === 'single') {
+      this.applySingleFramePosition();
+    } else if (bool) {
+      this.applySyncPosition();
+    } else {
+      this.timeline.playheadPosition = 1;
+    }
+  }
+
+  /**
+   * True if the clip's playhead is driven by the parent timeline (either legacy "Synced" or Graphic).
+   * Single frame clips never follow the parent.
+   * @type {boolean}
+   */
+  get followsParentTimeline() {
+    return this.isSynced || this.isGraphic && this.animationType !== 'single';
+  }
+
+  /**
+   * Computes which internal frame a Graphic Symbol shows for a given (possibly fractional) parent time.
+   *
+   * Parent time is 1-based and fractional: 3.5 is halfway through parent frame 3.
+   * Let L be the number of parent frames the clip is exposed for, and N the number of internal frames.
+   * The internal timeline runs at max(1, N / L) internal frames per parent frame, so:
+   *  - if the exposure is shorter than the internal timeline (L < N), the whole internal timeline is
+   *    spread evenly across the exposure and every internal frame becomes visible, and
+   *  - otherwise it plays at normal speed (one internal frame per parent frame).
+   * 'loop' wraps around at the end, 'playOnce' holds the last frame.
+   *
+   * @param {number} parentTime - Fractional playhead position of the parent timeline.
+   * @returns {object} {frame: integer internal frame (1-based), subframe: fraction 0..1 into that frame}
+   */
+  getGraphicPosition(parentTime) {
+    let length = this.timeline.length;
+    let parentFrame = this.parentFrame;
+    if (!parentFrame || length < 1) {
+      return {
+        frame: 1,
+        subframe: 0
+      };
+    }
+    let exposure = Math.max(1, parentFrame.length);
+    let speed = Math.max(1, length / exposure);
+    let elapsed = Math.max(0, parentTime - parentFrame.start);
+    let internal = elapsed * speed;
+    const EPSILON = 1e-9;
+    if (this.animationType === 'playOnce' && internal + EPSILON >= length) {
+      return {
+        frame: length,
+        subframe: 0
+      };
+    }
+    let looped = (internal % length + length) % length;
+    let frame = Math.min(length, Math.floor(looped + EPSILON) + 1);
+    let subframe = Math.min(1, Math.max(0, looped - (frame - 1)));
+    if (subframe < EPSILON) subframe = 0;
+    return {
+      frame: frame,
+      subframe: subframe
+    };
+  }
+
+  /**
+   * The internal frame a Graphic Symbol shows at the parent timeline's current (whole) frame.
+   * @type {number}
+   */
+  get graphicFrame() {
+    if (!this.parentClip || !this.parentClip.timeline) return 1;
+    let parentTime = this.parentClip.timeline.playheadPosition;
+    return this.getGraphicPosition(parentTime).frame;
+  }
+
+  /**
    * True if the clip should sync to the timeline's position.
    * @type {boolean} 
    */
   get isSynced() {
     let isSingle = this.animationType === 'single';
-    return (this._isSynced || this._isGraphic) && !isSingle && !this.isRoot;
+    return this._isSynced && !isSingle && !this.isRoot;
   }
   set isSynced(bool) {
     if (!(typeof bool === 'boolean')) {
@@ -57422,29 +58251,6 @@ Wick.Clip = class extends Wick.Tickable {
     if (bool) {
       this.applySyncPosition();
     } else {
-      this.timeline.playheadPosition = 1;
-    }
-  }
-
-  /**
-   * Graphic symbol setting for this clip. When true, the clip's internal timeline is
-   * driven by its parent timeline (Adobe Animate-style Graphic Symbol): scrubbing or
-   * playing the parent moves the graphic's displayed frame. The Animation dropdown
-   * continues to control Loop, Play Once, and Single Frame playback for graphics.
-   * @type {boolean}
-   */
-  get isGraphic() {
-    return this._isGraphic === true;
-  }
-  set isGraphic(bool) {
-    if (typeof bool !== 'boolean') return;
-    this._isGraphic = bool;
-    this._lastGraphicElapsed = null;
-    this._lastGraphicParentPos = null;
-    this._playedOnce = false;
-    if (bool) {
-      this.applySyncPosition();
-    } else if (!this._isSynced) {
       this.timeline.playheadPosition = 1;
     }
   }
@@ -57522,11 +58328,6 @@ Wick.Clip = class extends Wick.Tickable {
     } else {
       this._animationType = animationType;
       this.resetTimelinePosition();
-    }
-    if (this._isGraphic) {
-      this._lastGraphicElapsed = null;
-      this._lastGraphicParentPos = null;
-      this.updateGraphicPlayback();
     }
   }
 
@@ -57656,114 +58457,48 @@ Wick.Clip = class extends Wick.Tickable {
   }
 
   /**
-   * Updates the clip's playhead position if the Clip is in sync mode.
-   * Graphic symbols use proportional time-splitting against the parent timeline.
+   * Visual-only subframe sampling. Positions the timelines of every Graphic Symbol below this clip
+   * for a fractional parent time, WITHOUT ticking (no scripts, sounds, or events are triggered).
+   * Every timeline touched is recorded in `saved` so the caller can restore the real state afterwards.
+   * Expects this.timeline._subframe to already be set.
+   * @param {object[]} saved - Receives {timeline, playhead, subframe, graphic} records.
    */
-  applySyncPosition() {
-    if (this._isGraphic) {
-      this.updateGraphicPlayback();
-      return;
-    }
-    if (this.isSynced) {
-      this.timeline.playheadPosition = this.syncFrame;
-    }
+  _sampleGraphicSubframes(saved) {
+    let timeline = this.timeline;
+    let parentTime = timeline.fractionalPlayheadPosition;
+    let parentSubframe = timeline.subframe;
+    timeline.activeFrames.forEach(frame => {
+      frame.clips.forEach(child => {
+        let childTimeline = child.timeline;
+        let isGraphic = child.isGraphic && child.animationType !== 'single';
+        saved.push({
+          timeline: childTimeline,
+          playhead: childTimeline._playheadPosition,
+          subframe: childTimeline._subframe,
+          graphic: isGraphic
+        });
+        if (isGraphic) {
+          let position = child.getGraphicPosition(parentTime);
+          childTimeline._playheadPosition = position.frame;
+          childTimeline._subframe = position.subframe;
+          childTimeline.activeFrames.forEach(f => f.applyTweenTransforms());
+        } else {
+          childTimeline._subframe = child.animationType === 'single' ? 0 : parentSubframe;
+        }
+        child._sampleGraphicSubframes(saved);
+      });
+    });
   }
 
   /**
-   * Updates the playhead of a Graphic symbol (isGraphic = true) using parent-timeline
-   * time-splitting: the graphic's internal animation is distributed proportionally
-   * across the duration that the graphic instance occupies on the parent timeline.
-   *
-   * For example, a 2-frame graphic inside a 1-frame parent exposure shows internal
-   * frame 1 for the first half of that parent frame's duration and internal frame 2
-   * for the second half. The parent timeline's frame count is never changed.
-   *
-   * The fractional (subframe) progress comes from the project's playback clock
-   * (Wick.Project.frameProgress), so during playback the canvas can display more
-   * internal frames per parent frame than the parent framerate alone would allow
-   * (updated by the project's graphic subtick loop).
+   * Updates the clip's playhead position if the Clip is in sync mode
    */
-  updateGraphicPlayback() {
-    if (this.animationType === 'single') {
-      this.applySingleFramePosition();
-      return false;
+  applySyncPosition() {
+    if (this.isGraphic && this.animationType !== 'single') {
+      this.timeline.playheadPosition = this.graphicFrame;
+    } else if (this.isSynced) {
+      this.timeline.playheadPosition = this.syncFrame;
     }
-    if (this.isRoot || !this.parentClip || !this.parentFrame) {
-      // Nothing to distribute against; fall back to normal advancement while playing.
-      if (this.project && this.project.playing) {
-        this.timeline.advance();
-        return true;
-      }
-      return false;
-    }
-    if (this.project && this.project.playing && this.project.registerGraphicClip) {
-      this.project.registerGraphicClip(this);
-    }
-    var start = this.parentFrame.start;
-    var end = this.parentFrame.end;
-    var span = Math.max(1, end - start + 1);
-    var len = Math.max(1, this.timeline.length);
-    var pos = this.parentClip.timeline.playheadPosition;
-
-    // Did the parent timeline move to a different frame since the last update?
-    // (When it did, the graphic must reposition immediately; when it did not, we are
-    // inside one parent exposure and must not skip internal frames.)
-    var parentPosChanged = pos !== this._lastGraphicParentPos;
-    this._lastGraphicParentPos = pos;
-
-    // Fractional time source. Export overrides this so a rendered image sequence can
-    // sample several internal graphic frames per parent frame. Otherwise it comes from
-    // the live playback clock (project elapsed time within the current parent frame).
-    var frac = 0;
-    if (this.project) {
-      if (typeof this.project.renderFrameProgress === 'number') {
-        frac = this.project.renderFrameProgress;
-      } else if (this.project.playing) {
-        frac = this.project.frameProgress || 0;
-      }
-    }
-    var elapsed = pos - start + frac;
-    var lastElapsed = this._lastGraphicElapsed;
-    var wrapped = typeof lastElapsed === 'number' && elapsed + 1e-6 < lastElapsed && this.project && this.project.playing;
-    var scrubbedBackwards = typeof lastElapsed === 'number' && elapsed + 1e-6 < lastElapsed && !(this.project && this.project.playing);
-    this._lastGraphicElapsed = elapsed;
-    if (this.animationType === 'playOnce') {
-      if (pos > end || elapsed >= span) {
-        // The parent playhead moved past this graphic's exposure: playback finished.
-        this.playedOnce = true;
-      } else if (wrapped) {
-        this.playedOnce = true;
-      } else if (scrubbedBackwards) {
-        this.playedOnce = false;
-      }
-    }
-    var position;
-    if (this.animationType === 'playOnce' && this.playedOnce) {
-      position = len;
-    } else {
-      var e = Math.max(0, elapsed);
-      if (this.animationType === 'playOnce') {
-        e = Math.min(e, span - 1e-6);
-      } else {
-        // Loop: wrap the exposure so the graphic cycles once per parent exposure.
-        e = (e % span + span) % span;
-      }
-      position = Math.min(len, Math.floor(e / span * len) + 1);
-    }
-
-    // Never skip an internal frame inside a single parent exposure. When rendering is
-    // slower than the internal frame rate (or several internal frames share one parent
-    // frame), paint at most one new internal frame per update so every pose is visible.
-    var playing = !!(this.project && this.project.playing);
-    var current = this.timeline.playheadPosition;
-    if (playing && !parentPosChanged && this.animationType !== 'playOnce' && position > current + 1) {
-      position = current + 1;
-    }
-    if (this.timeline.playheadPosition !== position) {
-      this.timeline.playheadPosition = position;
-      return true;
-    }
-    return false;
   }
 
   /**
@@ -57773,7 +58508,7 @@ Wick.Clip = class extends Wick.Tickable {
     if (this.animationType === 'single') {
       this.applySingleFramePosition();
     }
-    if (this.isSynced) {
+    if (this.followsParentTimeline) {
       this.applySyncPosition();
     }
   }
@@ -57939,23 +58674,6 @@ Wick.Clip = class extends Wick.Tickable {
       if (tween) {
         tween.transformation = this._transformation.copy();
       }
-    }
-  }
-
-  /**
-   * The local registration point / pivot of this Clip.
-   * @type {number[]}
-   */
-  get pivot() {
-    return this._pivot || [0, 0];
-  }
-  set pivot(pivot) {
-    if (Array.isArray(pivot)) {
-      this._pivot = [Number(pivot[0]) || 0, Number(pivot[1]) || 0];
-    } else if (pivot && typeof pivot === 'object') {
-      this._pivot = [Number(pivot.x) || 0, Number(pivot.y) || 0];
-    } else {
-      this._pivot = [0, 0];
     }
   }
 
@@ -58941,25 +59659,21 @@ Wick.Clip = class extends Wick.Tickable {
   }
   _onActive() {
     super._onActive();
-    if (this.isGraphic && !this.isFocus) {
-      this.updateGraphicPlayback();
-    } else {
-      if (this.isFocus || this.animationType === 'loop') {
-        this.timeline.advance();
-      } else if (this.animationType === 'single') {
-        this.timeline.playheadPosition = this.singleFrameNumber;
-      } else if (this.animationType === 'playOnce') {
-        if (!this.playedOnce) {
-          if (this.timeline.playheadPosition === this.timeline.length) {
-            this.playedOnce = true;
-          } else {
-            this.timeline.advance();
-          }
+    if (this.isFocus || this.animationType === 'loop') {
+      this.timeline.advance();
+    } else if (this.animationType === 'single') {
+      this.timeline.playheadPosition = this.singleFrameNumber;
+    } else if (this.animationType === 'playOnce') {
+      if (!this.playedOnce) {
+        if (this.timeline.playheadPosition === this.timeline.length) {
+          this.playedOnce = true;
+        } else {
+          this.timeline.advance();
         }
       }
-      if (this.isSynced && !this.isFocus) {
-        this.timeline.playheadPosition = this.syncFrame;
-      }
+    }
+    if (this.followsParentTimeline && !this.isFocus) {
+      this.applySyncPosition();
     }
     this._tickChildren();
   }
@@ -59914,7 +60628,6 @@ Wick.Tools.Cursor = class extends Wick.Tool {
 
     // Find the thing that is currently under the cursor.
     this.hitResult = this._updateHitResult(e);
-    this._widget.transformMode = this.getSetting('cursorTransformMode') || 'freescale';
 
     // Update the image being used for the cursor
     this._setCursor(this._getCursor());
@@ -60191,9 +60904,7 @@ Wick.Tools.Cursor = class extends Wick.Tool {
       angleRoundedToNearest45 = '' + angleRoundedToNearest45; // convert to string
       // Now we know which of eight directions the handle is pointing, so we choose the correct cursor
 
-      if (this.hitResult.item.data.handleType === 'pivot') {
-        return this.CURSOR_MOVE;
-      } else if (this.hitResult.item.data.handleType === 'scale') {
+      if (this.hitResult.item.data.handleType === 'scale') {
         var cursorGraphicFromAngle = {
           '0': this.CURSOR_SCALE_VERTICAL,
           '45': this.CURSOR_SCALE_TOP_RIGHT_BOTTOM_LEFT,
@@ -62619,7 +63330,6 @@ class SelectionWidget {
     this._item = new paper.Group({
       insert: false
     });
-    this.transformMode = 'freescale';
     let startPath = new paper.Path.Circle({
       radius: SelectionWidget.ENDPOINT_RADIUS,
       fillColor: SelectionWidget.BOX_STROKE_COLOR,
@@ -62781,16 +63491,6 @@ class SelectionWidget {
   get boundingBox() {
     return this._boundingBox;
   }
-  get transformMode() {
-    return this._transformMode;
-  }
-  set transformMode(transformMode) {
-    const validModes = ['freescale', 'uniform', 'skew', 'skewscale'];
-    this._transformMode = validModes.indexOf(transformMode) === -1 ? 'freescale' : transformMode;
-    this._skewMode = this._transformMode === 'skew' || this._transformMode === 'skewscale';
-    this._freescaleMode = this._transformMode !== 'uniform';
-    this._skewscaleMode = this._transformMode === 'skewscale';
-  }
 
   /**
    * The current transformation being done to the selection widget.
@@ -62800,7 +63500,7 @@ class SelectionWidget {
     return this._currentTransformation;
   }
   set currentTransformation(currentTransformation) {
-    if (['translate', 'scale', 'rotate', 'move-pivot', 'gradient-stop', 'gradient-point', 'gradient-none'].indexOf(currentTransformation) === -1) {
+    if (['translate', 'scale', 'rotate', 'gradient-stop', 'gradient-point', 'gradient-none'].indexOf(currentTransformation) === -1) {
       console.error('Paper.SelectionWidget: Invalid transformation type: ' + currentTransformation);
       currentTransformation = null;
     } else {
@@ -62841,9 +63541,6 @@ class SelectionWidget {
         this._buildGUI();
       }
       this.layer.addChild(this.item);
-      if (!args.useGradientGUI && this._pivotPointHandle) {
-        this._pivotPointHandle.bringToFront();
-      }
     }
   }
 
@@ -62856,18 +63553,13 @@ class SelectionWidget {
     }
     this._ghost = this._buildGhost();
     this._layer.addChild(this._ghost);
-    if (item.data.handleType === 'pivot') {
-      this.currentTransformation = 'move-pivot';
-      this._newPivot = this.pivot;
-      this._ghost.remove();
-    } else if (item.data.handleType === 'rotation') {
+    if (item.data.handleType === 'rotation') {
       this.currentTransformation = 'rotate';
     } else if (item.data.handleType === 'scale') {
       this.currentTransformation = 'scale';
     } else {
       this.currentTransformation = 'translate';
     }
-    this._initialPoint = e.point;
     this._ghost.data.initialPosition = this._ghost.position;
     this._ghost.data.scale = new paper.Point(1, 1);
   }
@@ -62876,15 +63568,8 @@ class SelectionWidget {
    *
    */
   updateTransformation(item, e) {
-    if (this.currentTransformation && this.currentTransformation.substring(0, 8) === 'gradient') {
+    if (this.currentTransformation.substring(0, 8) === 'gradient') {
       return this.updateGradientTransformation(item, e);
-    }
-    if (this.currentTransformation === 'move-pivot') {
-      const delta = e.point.subtract(this._initialPoint);
-      this._newPivot = this.pivot.add(delta);
-      item.matrix.reset();
-      item.position = this._newPivot;
-      return;
     }
     if (!this.mod || !this.mod.initiated) {
       this.mod = {
@@ -62911,13 +63596,12 @@ class SelectionWidget {
         this.mod.scaleFactor = this.mod.onePoint;
       }
     }
-
-    // XOR the chosen mode with modifier keys, matching Stickmanred.
     this.mod.modifiers = {
-      skew: this._skewMode === !e.modifiers.command,
+      skew: e.modifiers.command,
+      // Skew when Ctrl/Cmd pressed
       center: !e.modifiers.alt,
-      freescale: this._freescaleMode === !e.modifiers.shift,
-      skewscale: this._skewscaleMode === !e.modifiers.shift
+      // Always scale from center unless Alt pressed
+      freescale: !e.modifiers.shift // Never retain proportions unless Shift pressed
     };
     if (this.mod.action === 'translate') {
       var initialDelta = e.point.subtract(this.mod.initialPoint);
@@ -62988,7 +63672,7 @@ class SelectionWidget {
       this.mod.transformMatrix.reset();
       var currentPointRelative = e.point.rotate(-this.boxRotation, this.pivot);
       var initialPointRelative = this.mod.initialPoint.rotate(-this.boxRotation, this.pivot);
-      if (!this.mod.modifiers.skew || this.mod.modifiers.skew && this.mod.modifiers.skewscale) {
+      if (!this.mod.modifiers.skew || this.mod.modifiers.skew && e.modifiers.shift) {
         var scaleFactor = currentPointRelative.subtract(this.mod.truePivot).divide(initialPointRelative.subtract(this.mod.truePivot));
         if (this.mod.vertical) {
           scaleFactor.x = 1;
@@ -63026,28 +63710,8 @@ class SelectionWidget {
     if (this.currentTransformation.substring(0, 8) === 'gradient') {
       return this.finishGradientTransformation();
     }
-    if (this._ghost) this._ghost.remove();
-    if (this.currentTransformation === 'move-pivot') {
-      if (this._newPivot) {
-        this.pivot = this._newPivot;
-        if (this._itemsInSelection.length === 1 && this._itemsInSelection[0] && typeof this._itemsInSelection[0].globalToLocal === 'function') {
-          this._itemsInSelection[0].pivot = this._itemsInSelection[0].globalToLocal(this._newPivot);
-        }
-      }
-
-      // Save custom pivots immediately: moving a pivot does not modify the path geometry,
-      // so View.Frame.applyChanges() is not guaranteed to run for this action.
-      if (this._newPivot && this._itemsInSelection.length === 1) {
-        var pivotItem = this._itemsInSelection[0];
-        if (pivotItem && !(pivotItem instanceof paper.Group) && pivotItem.data && pivotItem.data.wickUUID && typeof pivotItem.globalToLocal === 'function') {
-          var pivotModel = Wick.ObjectCache.getObjectByUUID(pivotItem.data.wickUUID);
-          if (pivotModel instanceof Wick.Path) {
-            var localPivotPoint = pivotItem.globalToLocal(this._newPivot);
-            pivotModel.pivot = [localPivotPoint.x, localPivotPoint.y];
-          }
-        }
-      }
-    } else if (this.mod.action === 'translate') {
+    this._ghost.remove();
+    if (this.mod.action === 'translate') {
       this.translateSelection(this.mod.offset);
     } else if (this.mod.action === 'rotate') {
       this.rotateSelection(this._ghost.rotation);
@@ -63057,7 +63721,7 @@ class SelectionWidget {
       this.transformSelection(this.mod.transformMatrix, this.mod.truePivot);
     }
     this._currentTransformation = null;
-    if (this.mod) this.mod.initiated = false;
+    this.mod.initiated = false;
   }
 
   /**
@@ -63181,7 +63845,7 @@ class SelectionWidget {
       fillColor: SelectionWidget.PIVOT_FILL_COLOR,
       strokeColor: SelectionWidget.PIVOT_STROKE_COLOR
     });
-    handle.locked = this.boundingBox.width <= 4 * handle.bounds.width && this.boundingBox.height <= 4 * handle.bounds.height;
+    handle.locked = true;
     return handle;
   }
   _buildHandle(args) {
@@ -64728,14 +65392,8 @@ Wick.View.Project = class extends Wick.View {
       // We're in the root timeline, use the color given to us from the user (or use a default)
       this.canvas.style.backgroundColor = this.canvasBGColor || Wick.View.Project.DEFAULT_CANVAS_BG_COLOR;
     } else {
-      // We're inside a clip
-      if (this.model.toolSettings.getSetting('outsideClipShowBorder')) {
-        // Use the same color as the root
-        this.canvas.style.backgroundColor = this.canvasBGColor || Wick.View.Project.DEFAULT_CANVAS_BG_COLOR;
-      } else {
-        // Use the project background color as the container background color
-        this.canvas.style.backgroundColor = this.model.backgroundColor.hex;
-      }
+      // We're inside a clip, so use the project background color as the container background color
+      this.canvas.style.backgroundColor = this.model.backgroundColor.hex;
     }
   }
   _buildSVGCanvas() {
@@ -64751,10 +65409,6 @@ Wick.View.Project = class extends Wick.View {
     this._svgBackgroundLayer = new paper.Layer();
     this._svgBackgroundLayer.name = 'wick_project_bg';
     this._svgBackgroundLayer.remove();
-    this._svgOuterLayer = new paper.Layer();
-    this._svgOuterLayer.name = 'wick_project_outer';
-    this._svgOuterLayer.applyMatrix = false;
-    this._svgOuterLayer.remove();
     this._svgBordersLayer = new paper.Layer();
     this._svgBordersLayer.name = 'wick_project_borders';
     this._svgBordersLayer.remove();
@@ -64794,13 +65448,6 @@ Wick.View.Project = class extends Wick.View {
     this.paper.view.center = new paper.Point(-pan.x, -pan.y);
     this.paper.view.rotation = this.model.rotation;
 
-    // Add transformed objects layer before background
-    this._svgOuterLayer.removeChildren();
-    this._svgOuterLayer.matrix.set(new paper.Matrix());
-    this._svgOuterLayer.locked = true;
-    this._svgOuterLayer.opacity = 1;
-    this.paper.project.addLayer(this._svgOuterLayer);
-
     // Generate background layer
     this._svgBackgroundLayer.removeChildren();
     this._svgBackgroundLayer.locked = true;
@@ -64810,37 +65457,9 @@ Wick.View.Project = class extends Wick.View {
       var stage = this._generateSVGCanvasStage();
       this._svgBackgroundLayer.addChild(stage);
     } else {
-      // We're inside a clip, don't render the canvas BG directly, instead render a crosshair at (0,0)
+      // We're inside a clip, don't render the canvas BG, instead render a crosshair at (0,0)
       var originCrosshair = this._generateSVGOriginCrosshair();
       this._svgBackgroundLayer.addChild(originCrosshair);
-      if (this.model.toolSettings.getSetting('outsideClipStyle') !== 'none') {
-        if (this.model.toolSettings.getSetting('outsideClipShowBorder')) {
-          this._svgOuterLayer.addChild(this._generateSVGCanvasStage());
-        }
-        var rootTimeline = this.model.root.timeline;
-        var objectsGroup = new paper.Group();
-        this._svgOuterLayer.addChild(objectsGroup);
-        rootTimeline.view.render();
-        this.model.focus.view.group.remove();
-        rootTimeline.view.frameLayers.forEach(layer => {
-          objectsGroup.addChild(layer);
-        });
-
-        // Apply visual effects
-        var transformations = [];
-        var clipIteration = this.model.focus;
-        while (!clipIteration.isRoot) {
-          transformations.push(clipIteration.transformation);
-          clipIteration = clipIteration.parentClip;
-        }
-        transformations.reverse();
-        transformations.forEach(transform => {
-          this._svgOuterLayer.translate(-transform.x, -transform.y);
-          this._svgOuterLayer.rotate(-transform.rotation, new paper.Point());
-          this._svgOuterLayer.scale(1 / transform.scaleX, 1 / transform.scaleY, new paper.Point());
-        });
-        objectsGroup.opacity = this.model.toolSettings.getSetting('outsideClipStandardOpacity');
-      }
     }
 
     // Generate frame layers
@@ -65331,11 +65950,7 @@ Wick.View.Clip = class extends Wick.View {
   render() {
     // Prevent an unselectable object from being rendered
     // due to a clip having no content on the first frame.
-    // A focused clip can legitimately have empty cells at its current playhead.
-    // Only ensure a selectable frame when this clip is being displayed from outside.
-    if (!this.model.isFocus) {
-      this.model.ensureActiveFrameIsContentful();
-    }
+    this.model.ensureActiveFrameIsContentful();
 
     // Render timeline view
     this.model.timeline.view.render();
@@ -65354,18 +65969,12 @@ Wick.View.Clip = class extends Wick.View {
 
     //this._radius = null;
 
-    const pivot = this.model.pivot || [0, 0];
-    this.group.pivot = new this.paper.Point(pivot[0], pivot[1]);
+    this.group.pivot = new this.paper.Point(0, 0);
     this.group.position.x = this.model.transformation.x;
     this.group.position.y = this.model.transformation.y;
     this.group.scaling.x = this.model.transformation.scaleX;
     this.group.scaling.y = this.model.transformation.scaleY;
     this.group.rotation = this.model.transformation.rotation;
-    const skewX = this.model.transformation.skewX || 0;
-    const skewY = this.model.transformation.skewY || 0;
-    this.group.data.wickSkewX = skewX;
-    this.group.data.wickSkewY = skewY;
-    this.group.skew(skewX, skewY);
     this.group.opacity = this.model.transformation.opacity;
   }
   generateBorder() {
@@ -65392,14 +66001,12 @@ Wick.View.Clip = class extends Wick.View {
       insert: false
     });
     group.addChild(border);
-    const pivot = this.model.pivot || [0, 0];
-    group.pivot = new this.paper.Point(pivot[0], pivot[1]);
+    group.pivot = new this.paper.Point(0, 0);
     group.position.x = this.model.transformation.x;
     group.position.y = this.model.transformation.y;
     group.scaling.x = this.model.transformation.scaleX;
     group.scaling.y = this.model.transformation.scaleY;
     group.rotation = this.model.transformation.rotation;
-    group.skew(this.model.transformation.skewX || 0, this.model.transformation.skewY || 0);
     return group;
   }
 };
@@ -65649,11 +66256,14 @@ Wick.View.Frame = class extends Wick.View {
           project: this.model.project,
           json: pathJSON
         });
+        // The Line Boil settings of an edited path must survive the edit.
+        if (originalWickPath && originalWickPath instanceof Wick.Path) {
+          wickPath.boilSettings = originalWickPath.boilSettings;
+        }
         this.model.addPath(wickPath);
         wickPath.fontWeight = originalWickPath ? originalWickPath.fontWeight : 400;
         wickPath.fontStyle = originalWickPath ? originalWickPath.fontStyle : 'normal';
         wickPath.identifier = originalWickPath ? originalWickPath.identifier : null;
-        wickPath.pivot = child.pivot ? [child.pivot.x, child.pivot.y] : originalWickPath && originalWickPath.pivot ? originalWickPath.pivot : null;
         child.name = wickPath.uuid;
       }
     }); // Update clip transforms
@@ -65669,11 +66279,8 @@ Wick.View.Frame = class extends Wick.View {
           scaleX: child.scaling.x,
           scaleY: child.scaling.y,
           rotation: child.rotation,
-          skewX: child.data.wickSkewX === undefined ? 0 : child.data.wickSkewX,
-          skewY: child.data.wickSkewY === undefined ? 0 : child.data.wickSkewY,
           opacity: child.opacity
         });
-        wickClip.pivot = [child.pivot.x, child.pivot.y];
       }
     });
 
@@ -65736,7 +66343,43 @@ Wick.View.Path = class extends Wick.View {
       console.warn('Path ' + this.model.uuid + ' is missing path JSON.');
       return;
     }
-    this.importJSON(this.model.json);
+    var reimported = this.importJSON(this.model.json);
+    if (!reimported) return;
+
+    // Line Boil bookkeeping: remember which path this on screen geometry belongs to and whether
+    // it already has a boil baked in, so a new boil can replace the old one exactly
+    // (see Wick.Boiling.applyBoiledJSON) and so tool edits are saved without picking up the boil
+    // (see Wick.Boiling.mergeViewIntoSource).
+    var item = this._item;
+    if (item && item.data) {
+      // A fresh item was drawn from this path's own geometry, so there is no older geometry to
+      // remember for it (edits made while the path was boiled have already been merged into
+      // this.json, see Wick.Boiling.mergeViewIntoSource). An item that is kept while the path
+      // changes (see Wick.Path.setJSONPreservingView) remembers the drawing it was boiled from,
+      // and that drawing is what the next boil has to start from.
+      var sameItem = this._drawnFor === this.model && this._drawnJSON === this.json;
+
+      // What a path shows once it is loaded: the drawing it was boiled from (a loaded boil has
+      // no earlier geometry to remember, see Wick.Boiling.restoreView).
+      if (sameItem) {
+        this._pendingLoad = this._pendingLoad || false;
+      } else {
+        this._pendingLoad = false;
+        item.data.wickBoilBaked = this.model.isBoiled || null;
+        item.data.wickBoilSource = null;
+        item.data.wickBoilSourcePose = null;
+      }
+      item.data.wickBoiledFrom = item.className === 'Path' || item.className === 'CompoundPath' ? this.model : null;
+      this._drawnFor = this.model;
+      this._drawnJSON = this.json;
+    }
+
+    // A deferred render replaces whatever was drawn while the path was loading with the geometry
+    // the path was boiled from (see Wick.Boiling.applyBoiledJSON).
+    if (this._pendingLoad && !this.model.needReimport) {
+      this._pendingLoad = false;
+      Wick.Boiling.restoreView(this.model);
+    }
 
     // Apply onion skin style if Needed
     // (This is done here in the Path code because we actually change the style of the path
@@ -65756,14 +66399,20 @@ Wick.View.Path = class extends Wick.View {
   /**
    * Import paper.js path data into this Wick Path, replacing the current path data if necessary.
    * Uses cached data otherwise.
+   * The passed in json is never stored, it is a copy of the path's source geometry (possibly
+   * deformed by the Line Boil) which the path model always keeps pristine.
    * @param {object} json - Data for the path created with paper.js exportJSON({asString:false})
+   * @returns {boolean} True if the view now holds up to date data, false otherwise.
    */
   importJSON(json) {
     // if(this.model.project && this.model.project.playing) return;
 
-    // Don't import the information if we don't need to...
-    if (this._item && !this.model.needReimport) {
-      return;
+    // Don't import the information if we don't need to.
+    // A view only holds up to date data if the item was created from this exact json: an item
+    // that was edited in place (see Wick.Path.setJSONPreservingView) is missing the exact
+    // values (paper.js rounds imported values), so it always has to be imported again.
+    if (this._item && !this.model.needReimport && this._itemJSON === json) {
+      return true;
     }
 
     // Imports rasters if this json is a raster item.
@@ -65774,6 +66423,7 @@ Wick.View.Path = class extends Wick.View {
     // Import JSON data into paper.js
     this._item = this.paper.importJSON(json);
     this._item.remove();
+    this._itemJSON = json;
 
     // Check if we need to recover the UUID from the paper path
     if (this._item.data.wickUUID) {
@@ -65783,10 +66433,8 @@ Wick.View.Path = class extends Wick.View {
       this._item.data.wickType = 'path';
     }
     this._item.fontWeight = `${this.model.fontWeight} ${this.model.fontStyle}`;
-    if (Array.isArray(this.model.pivot) && this.model.pivot.length >= 2) {
-      this._item.pivot = new this.paper.Point(this.model.pivot[0], this.model.pivot[1]);
-    }
     this.model.needReimport = false;
+    return true;
   }
 
   /**
@@ -65806,9 +66454,10 @@ Wick.View.Path = class extends Wick.View {
       item.fillColor = item.data.originalStyle.fillColor;
       item.strokeWidth = item.data.originalStyle.strokeWidth;
     }
-    return item.exportJSON({
+    // Line Boil bookkeeping (see Wick.Boiling) is not part of the drawing.
+    return Wick.Boiling._stripBoilData(item.exportJSON({
       asString: false
-    });
+    }));
   }
 
   /**
@@ -66471,14 +67120,6 @@ Wick.GUIElement.ActionButtonsContainer = class extends Wick.GUIElement {
         }
       }
     });
-    this.convertTweenToKeyframesButton = new Wick.GUIElement.ActionButton(this.model, {
-      tooltip: 'Convert to Keyframes',
-      icon: 'copy_frame_forward',
-      clickFn: () => {
-        var convertedFrames = this.model.project.convertSelectedFramesToKeyframes();
-        if (convertedFrames.length > 0) this.projectWasModified();
-      }
-    });
     this.addTweenButton = new Wick.GUIElement.ActionButton(this.model, {
       tooltip: 'Add Tween',
       icon: 'add_tween',
@@ -66554,40 +67195,31 @@ Wick.GUIElement.ActionButtonsContainer = class extends Wick.GUIElement {
     }
     var tweenButtonIsActive = this.model.project.canCreateTween;
     var deleteButtonIsActive = this.model.project.selection.getSelectedObjects('Timeline').length > 0;
-    var convertTweenButtonIsActive = this.model.project.canConvertSelectedFramesToKeyframes;
     ctx.save();
     ctx.save();
-    var widthOfActionButtonContainer = Wick.GUIElement.IS_MOBILE ? 105 : 120;
-    var actionButtonStart = Wick.GUIElement.IS_MOBILE ? 5 : 0;
-    var actionButtonSpacing = Wick.GUIElement.IS_MOBILE ? 25 : 30;
+    var widthOfActionButtonContainer = 90;
     var bump = 10;
     var leftOfContainer = Wick.GUIElement.LAYERS_CONTAINER_WIDTH + bump - widthOfActionButtonContainer;
     ctx.translate(leftOfContainer, 0);
     // Delete Frame button
     ctx.save();
     ctx.globalAlpha = deleteButtonIsActive ? 1.0 : 0.3;
-    ctx.translate(actionButtonStart, 20);
+    ctx.translate(0, 20);
     this.deleteFrameButton.draw(deleteButtonIsActive);
     ctx.restore();
 
     // Insert Blank Frame Button
     ctx.save();
     ctx.globalAlpha = 1.0;
-    ctx.translate(actionButtonStart + actionButtonSpacing, 20);
+    ctx.translate(30, 20);
     this.insertKeyframeButton.draw(true); // Insert frame is always active...
     ctx.restore();
 
     // Add Tween button
     ctx.save();
     ctx.globalAlpha = tweenButtonIsActive ? 1.0 : 0.3;
-    ctx.translate(actionButtonStart + actionButtonSpacing * 2, 20);
+    ctx.translate(60, 20);
     this.addTweenButton.draw(tweenButtonIsActive);
-    ctx.restore();
-    // Convert the selected classic-tween span into editable keyframes.
-    ctx.save();
-    ctx.globalAlpha = convertTweenButtonIsActive ? 1.0 : 0.3;
-    ctx.translate(actionButtonStart + actionButtonSpacing * 3, 20);
-    this.convertTweenToKeyframesButton.draw(convertTweenButtonIsActive);
     ctx.restore();
     ctx.restore();
     ctx.restore();
@@ -66894,7 +67526,6 @@ Wick.GUIElement.Frame = class extends Wick.GUIElement {
     this._clickedEdge = this._mouseOverFrameEdge();
     var playheadPosition = this.model.start + Math.floor(this.localMouse.x / this.gridCellWidth);
     this.model.project.activeTimeline.playheadPosition = playheadPosition;
-    this.model.project.playAudioScrubSounds();
     if (this.model.isSelected) {
       if (e.shiftKey) {
         this.model.project.selection.deselect(this.model);
@@ -67340,11 +67971,6 @@ Wick.GUIElement.FramesContainer = class extends Wick.GUIElement {
     }
   }
   onMouseUp(e) {
-    // A ruler-originated scrub is not a frame-grid click, even if hover targeting changes.
-    if (this.project._playheadScrubbing || this.project._lastClickedElem instanceof Wick.GUIElement.NumberLine) {
-      this._selectionBox = null;
-      return;
-    }
     if (this._selectionBox) {
       if (!e.shiftKey) {
         this.model.project.selection.clear();
@@ -67835,14 +68461,12 @@ Wick.GUIElement.NumberLine = class extends Wick.GUIElement {
     ctx.stroke();
   }
   onMouseDown(e) {
-    this.project._playheadScrubbing = true;
     this._movePlayhead();
   }
   onMouseDrag(e) {
     this._movePlayhead();
   }
   onMouseUp(e) {
-    this.project._playheadScrubbing = false;
     this.projectWasModified();
   }
   get bounds() {
@@ -67859,7 +68483,6 @@ Wick.GUIElement.NumberLine = class extends Wick.GUIElement {
     var timeline = this.project.model.activeTimeline;
     if (timeline.playheadPosition !== this.mousePlayheadPosition) {
       timeline.playheadPosition = this.mousePlayheadPosition;
-      this.project.model.playAudioScrubSounds();
       this.projectWasSoftModified();
     }
   }
@@ -68212,7 +68835,6 @@ Wick.GUIElement.Project = class extends Wick.GUIElement {
     this._onProjectSoftModified = () => {};
     this._attachedDocumentEvents = [];
     this._attachedCanvasEvents = [];
-    this._mouseWheelHandler = this._onMouseWheel.bind(this);
   }
 
   /**
@@ -68222,8 +68844,7 @@ Wick.GUIElement.Project = class extends Wick.GUIElement {
     document.addEventListener(event, callback, c);
     this._attachedDocumentEvents.push({
       event,
-      fn: callback,
-      options: c
+      fn: callback
     });
   }
 
@@ -68234,8 +68855,7 @@ Wick.GUIElement.Project = class extends Wick.GUIElement {
     this._canvas.addEventListener(event, callback, c);
     this._attachedCanvasEvents.push({
       event,
-      fn: callback,
-      options: c
+      fn: callback
     });
   }
 
@@ -68244,25 +68864,11 @@ Wick.GUIElement.Project = class extends Wick.GUIElement {
    */
   removeAllEventListeners() {
     this._attachedDocumentEvents.forEach(evt => {
-      document.removeEventListener(evt.event, evt.fn, evt.options);
+      document.removeEventListener(evt.event, evt.fn);
     });
     this._attachedCanvasEvents.forEach(evt => {
-      this._canvas.removeEventListener(evt.event, evt.fn, evt.options);
+      this._canvas.removeEventListener(evt.event, evt.fn);
     });
-    this._attachedDocumentEvents = [];
-    this._attachedCanvasEvents = [];
-
-    // jQuery listeners are not removed by DOM removeEventListener.
-    if (this._mouseWheelHandler && typeof $ !== 'undefined') {
-      $(this._canvas).off('mousewheel', this._mouseWheelHandler);
-    }
-
-    // A GUI can be disposed while an edge-drag autoscroll is active.
-    clearInterval(this.autoscrollInterval);
-    this.autoscrollInterval = null;
-    this.canvasClicked = false;
-    this._isDragging = false;
-    this._mouseEventsAttached = false;
   }
 
   /**
@@ -68303,7 +68909,7 @@ Wick.GUIElement.Project = class extends Wick.GUIElement {
       }, false);
 
       // Scroll events
-      $(this._canvas).on('mousewheel', this._mouseWheelHandler);
+      $(this._canvas).on('mousewheel', this._onMouseWheel.bind(this));
 
       // Touch events
       this.createCanvasEvent('touchstart', e => {
@@ -68512,50 +69118,6 @@ Wick.GUIElement.Project = class extends Wick.GUIElement {
   }
 
   /**
-   * Select the frame or tween under a screen position.
-   * Used by the timeline context menu so a right-click acts on the item
-   * beneath the pointer without starting a drag gesture.
-   * @param {number} clientX - mouse x in window coordinates.
-   * @param {number} clientY - mouse y in window coordinates.
-   * @param {boolean} additive - keep the current selection.
-   * @returns {boolean} True if a frame or tween was selected.
-   */
-  selectTimelineTargetAtPosition(clientX, clientY, additive) {
-    this._onMouseMove({
-      clientX: clientX,
-      clientY: clientY,
-      buttons: 0
-    });
-    var target = this._getTopMouseTarget();
-    var model = target && target.model;
-    var isFrame = model instanceof Wick.Frame;
-    var isTween = model instanceof Wick.Tween;
-    if (!isFrame && !isTween || !model.parentLayer) {
-      return false;
-    }
-    if (!model.isSelected) {
-      if (!additive) {
-        this.model.selection.clear();
-      }
-      this.model.selection.select(model);
-    }
-    model.parentLayer.activate();
-
-    // Match the playhead placement of a normal click on the target.
-    if (isFrame) {
-      var localX = target.localMouse ? target.localMouse.x : 0;
-      var clickedPosition = model.start + Math.floor(localX / this.gridCellWidth);
-      this.model.activeTimeline.playheadPosition = Math.max(model.start, Math.min(model.end, clickedPosition));
-    } else {
-      this.model.activeTimeline.playheadPosition = model.parentFrame.start + model.playheadPosition - 1;
-    }
-
-    // This also redraws the canvas stage after the playhead moves.
-    this.projectWasModified();
-    return true;
-  }
-
-  /**
    * Auto scrolls the timeline if the playhead is considered off-screen.
    * This is built specifically for moving the playead with hotkeys.
    */
@@ -68625,44 +69187,12 @@ Wick.GUIElement.Project = class extends Wick.GUIElement {
     this.draw();
   }
   _timeline_onMouseDown(e) {
-    // Right-click opens the editor's timeline context menu. Update the
-    // hover target so the menu can act on what is under the pointer, but
-    // do not start a selection or drag gesture from this button.
-    if (e.button === 2) {
-      this.closePopupMenu();
-      this._onMouseMove({
-        clientX: e.clientX,
-        clientY: e.clientY,
-        buttons: 0
-      });
-      return;
-    }
-    this._playheadScrubbing = false;
     this.closePopupMenu();
     this.canvasClicked = true;
     this._clickXY = {
       x: e.clientX,
       y: e.clientY
     };
-    // A drag can start on the visible playhead head/line rather than on NumberLine itself.
-    // Capture either target as a ruler gesture before frame cells can receive mouse events.
-    var numberLine = this._drawnElements.find(elem => elem instanceof Wick.GUIElement.NumberLine);
-    var playheadElement = this._drawnElements.find(elem => elem instanceof Wick.GUIElement.Playhead);
-    var mouseDownTarget = this._getTopMouseTarget();
-    var clickIsPlayheadLine = false;
-    if (numberLine && playheadElement && this._mouse.y >= Wick.GUIElement.NUMBER_LINE_HEIGHT) {
-      var playheadStroke = Wick.GUIElement.PLAYHEAD_STROKE_WIDTH || 4;
-      var playheadLineX = playheadElement.localTranslation.x + (this.model.activeTimeline.playheadPosition - 1) * numberLine.gridCellWidth + numberLine.gridCellWidth / 2 - playheadStroke / 2 + 1.5;
-      clickIsPlayheadLine = Math.abs(this._mouse.x - playheadLineX) <= Math.max(4, playheadStroke);
-    }
-    if (numberLine && (mouseDownTarget instanceof Wick.GUIElement.NumberLine || mouseDownTarget instanceof Wick.GUIElement.Playhead || clickIsPlayheadLine)) {
-      this._playheadScrubbing = true;
-      this._lastClickedElem = numberLine;
-      numberLine.mousePlayheadPosition = Math.floor((this._mouse.x - numberLine.localTranslation.x) / numberLine.gridCellWidth) + 1;
-      numberLine.onMouseDown(e);
-      this.draw();
-      return;
-    }
     if (this._mouseHoverTargets.length === 0) {
       // Clicked nothing - clear the selection
       this.model.selection.clear();
@@ -68674,20 +69204,12 @@ Wick.GUIElement.Project = class extends Wick.GUIElement {
     this.draw();
   }
   _onMouseUp(e) {
-    // A ruler-originated scrub must finish on the ruler even if the pointer
-    // crossed a frame or blank cell; never dispatch that mouse-up to frame handlers.
-    if (this._playheadScrubbing) {
-      var numberLine = this._lastClickedElem instanceof Wick.GUIElement.NumberLine ? this._lastClickedElem : this._drawnElements.find(elem => elem instanceof Wick.GUIElement.NumberLine);
-      if (numberLine) numberLine.onMouseUp(e);
-      this._playheadScrubbing = false;
-    } else {
-      // Call mouse event functions on the elements interacted with
-      var target = this._getTopMouseTarget();
-      if (this.canvasClicked && this._isDragging) {
-        target && target.onMouseUp(e);
-      } else if (this.canvasClicked && this._lastClickedElem === target) {
-        target && target.onMouseUp(e);
-      }
+    // Call mouse event functions on the elements interacted with
+    var target = this._getTopMouseTarget();
+    if (this.canvasClicked && this._isDragging) {
+      target && target.onMouseUp(e);
+    } else if (this.canvasClicked && this._lastClickedElem === target) {
+      target && target.onMouseUp(e);
     }
     this.canvasClicked = false;
     this._isDragging = false;
@@ -68700,15 +69222,6 @@ Wick.GUIElement.Project = class extends Wick.GUIElement {
   }
   _onMouseDrag(e) {
     this._isDragging = true;
-    if (this._playheadScrubbing || this._lastClickedElem instanceof Wick.GUIElement.NumberLine) {
-      var scrubRuler = this._lastClickedElem instanceof Wick.GUIElement.NumberLine ? this._lastClickedElem : this._drawnElements.find(elem => elem instanceof Wick.GUIElement.NumberLine);
-      if (scrubRuler) {
-        scrubRuler.mousePlayheadPosition = Math.floor((this._mouse.x - scrubRuler.localTranslation.x) / scrubRuler.gridCellWidth) + 1;
-        this.canvas.style.cursor = 'grabbing';
-        scrubRuler._movePlayhead();
-      }
-      return;
-    }
 
     // Call event functons on the elements interacted with
     var target = this._getTopMouseTarget();
