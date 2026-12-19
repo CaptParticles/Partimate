@@ -1,9 +1,8 @@
 {
   "files": {
-    "main.css": "/Partimate/static/css/main.4957b64c.css",
-    "main.js": "/Partimate/static/js/main.1646f08f.js",
-    "static/media/PartimateLogo.png": "/Partimate/static/media/PartimateLogo.f1214ae0c42a2d84c760.png",
-    "static/media/cool_field3.png": "/Partimate/static/media/cool_field3.17c4c0b571370d83875d.png",
+    "main.css": "/Partimate/static/css/main.59c537ab.css",
+    "main.js": "/Partimate/static/js/main.6583efe9.js",
+    "static/media/partimate_welcome.png": "/Partimate/static/media/partimate_welcome.db8782607eae606c290b.png",
     "static/media/search.svg": "/Partimate/static/media/search.af8adee9f9abdfdb6633e4aff792f58d.svg",
     "static/media/layersDropdown.png": "/Partimate/static/media/layersDropdown.2e1ace034119a56320ac.png",
     "static/media/alignX.png": "/Partimate/static/media/alignX.c4a0b399d93245ad0ffe.png",
@@ -13,11 +12,11 @@
     "static/media/alignY.png": "/Partimate/static/media/alignY.f510e8f134a9e4eefbfd.png",
     "static/media/alignTop.png": "/Partimate/static/media/alignTop.ca7f2ed65cd280fd7d2b.png",
     "static/media/frameSizeMenu.png": "/Partimate/static/media/frameSizeMenu.bcc31d9094cde5c0cb86.png",
+    "static/media/partimate-mark.png": "/Partimate/static/media/partimate-mark.8c6000441a5c300d0c7d.png",
     "static/media/gapFillBlankFrames.png": "/Partimate/static/media/gapFillBlankFrames.2fd0ed02c5c4a96324de.png",
     "static/media/layerTween.png": "/Partimate/static/media/layerTween.9db29809c8e11b4add2d.png",
     "static/media/alignBottom.png": "/Partimate/static/media/alignBottom.e07a7e620097276c5565.png",
     "static/media/brush-mode-outside.png": "/Partimate/static/media/brush-mode-outside.1a1a8cf1ac82b7f3c421.png",
-    "static/media/index.cjs": "/Partimate/static/media/index.3e943d53168baf95a868.cjs",
     "static/media/opacity-icon.svg": "/Partimate/static/media/opacity-icon.ccf139b107bc6fa557e5de0ad414e42a.svg",
     "static/media/symbol.svg": "/Partimate/static/media/symbol.923afd5abf480e736e3593e899a7a4e3.svg",
     "static/media/swatches.svg": "/Partimate/static/media/swatches.0837eda5970d335609304b7464d62897.svg",
@@ -37,7 +36,7 @@
     "static/media/breakApart-dark.svg": "/Partimate/static/media/breakApart-dark.18ef735d4aa33b32bcd7db965d53bd12.svg",
     "static/media/sendToBack.svg": "/Partimate/static/media/sendToBack.5e29de1cf457d0f7d58993a5529f053a.svg",
     "static/media/bringToFront.svg": "/Partimate/static/media/bringToFront.b181a6f3ff63919be7c9747d4e2462ae.svg",
-    "static/media/script.svg": "/Partimate/static/media/script.26eca3817309b09794b99da9895c2ef7.svg",
+    "static/media/script.svg": "/Partimate/static/media/script.80e823c5a29a201caa69516a55035e53.svg",
     "static/media/pan.svg": "/Partimate/static/media/pan.a575eb453d07cec40f407b9ce591a7d6.svg",
     "static/media/pathcursor.svg": "/Partimate/static/media/pathcursor.2436c65914c6b1ffec4828be662247b3.svg",
     "static/media/code-icon-active.svg": "/Partimate/static/media/code-icon-active.05d7b71a72da12264da87e526b82c5eb.svg",
@@ -69,6 +68,7 @@
     "static/media/size.svg": "/Partimate/static/media/size.83e3ceaea37ee36f44807ff207687a7e.svg",
     "static/media/duplicate.svg": "/Partimate/static/media/duplicate.56a6792dcb42276e2c0aa784872f6740.svg",
     "static/media/sound.svg": "/Partimate/static/media/sound.d425869008f223058a427c24d860341f.svg",
+    "index.html": "/Partimate/index.html",
     "static/media/leaveUp.svg": "/Partimate/static/media/leaveUp.e29f127734345089db3420dd6572fe1e.svg",
     "static/media/zoomin.svg": "/Partimate/static/media/zoomin.7ef7d70b05bfd98599d85e5782d440c6.svg",
     "static/media/path.svg": "/Partimate/static/media/path.e05ecb82c5d93d515e357e5a2137ebfc.svg",
@@ -76,7 +76,6 @@
     "static/media/framelength.svg": "/Partimate/static/media/framelength.8245250acd453603fe80efeac38efff6.svg",
     "static/media/github-logo-white.svg": "/Partimate/static/media/github-logo-white.73cce2f3b3a7bb2a56c33aa244654a23.svg",
     "static/media/project.svg": "/Partimate/static/media/project.d4b6cd9f7ff92df2943b5a33649406f6.svg",
-    "index.html": "/Partimate/index.html",
     "static/media/zoomout.svg": "/Partimate/static/media/zoomout.11bcf764970ae9bea1479e9072881fa5.svg",
     "static/media/intersect.svg": "/Partimate/static/media/intersect.bcf8cd0f6f1ca7673d7dea503722765d.svg",
     "static/media/name.svg": "/Partimate/static/media/name.4d3d4435ace133ff9bc10113eeaf77d4.svg",
@@ -160,6 +159,7 @@
     "static/media/asset-icon-active.svg": "/Partimate/static/media/asset-icon-active.1021abae4538291766496846f7e6f57b.svg",
     "static/media/asset-icon.svg": "/Partimate/static/media/asset-icon.d17a3d51c58fbe3da800f206e9be99d0.svg",
     "static/media/strokewidth-icon.svg": "/Partimate/static/media/strokewidth-icon.773a470071299cf05c7b729f7dc11029.svg",
+    "static/media/youtube.svg": "/Partimate/static/media/youtube.22bf972203201d6868b2ad4037af81a2.svg",
     "static/media/play.svg": "/Partimate/static/media/play.be2c2b36999aaba3d396a50aa71b61ee.svg",
     "static/media/patreon-logo-white.svg": "/Partimate/static/media/patreon-logo-white.4275b5479edde7b4d655aefd89d1a14d.svg",
     "static/media/radial.svg": "/Partimate/static/media/radial.8dc93f41b9a39cbabe53d372da6037a8.svg",
@@ -180,7 +180,7 @@
     "static/media/empty_dropdown.svg": "/Partimate/static/media/empty_dropdown.d22f2e7ff30a91d47ed5a4bb0b7ffe2b.svg"
   },
   "entrypoints": [
-    "static/css/main.4957b64c.css",
-    "static/js/main.1646f08f.js"
+    "static/css/main.59c537ab.css",
+    "static/js/main.6583efe9.js"
   ]
 }
