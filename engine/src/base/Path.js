@@ -34,6 +34,14 @@ Wick.Path = class extends Wick.Base {
         this._fontWeight = 400;
         this._isPlaceholder = args.isPlaceholder;
         this._originalStyle = null;
+        this._pivot = args.pivot || null;
+
+        // Line Boil settings (see Wick.Boiling). Boiling is a manual operation (Wick.Path.boil) that
+        // bakes the deformed geometry into this path's json, so rendering never changes geometry.
+        this._boilSettings = Wick.Boiling.normalizedSettings(args.boilSettings);
+        this._boiled = !!args.boiled;
+        this._boilVariation = isFinite(args.boilVariation) ? args.boilVariation : Wick.Boiling.DEFAULT_VARIATION;
+        this._boilSource = args.boilSource ? Wick.Boiling._cloneJSON(args.boilSource) : null;
 
         if(args.path) {
             this.json = args.path.exportJSON({asString:false});
@@ -83,6 +91,24 @@ Wick.Path = class extends Wick.Base {
         return 'Path';
     }
 
+    /**
+     * Optional local pivot used by the transform widget.
+     * Stored separately from path JSON so it survives deselection and reload.
+     */
+    get pivot() {
+        return this._pivot ? this._pivot.slice() : null;
+    }
+
+    set pivot(value) {
+        if (Array.isArray(value) && value.length >= 2 && Number.isFinite(Number(value[0])) && Number.isFinite(Number(value[1]))) {
+            this._pivot = [Number(value[0]), Number(value[1])];
+        } else if (value && typeof value === 'object' && Number.isFinite(Number(value.x)) && Number.isFinite(Number(value.y))) {
+            this._pivot = [Number(value.x), Number(value.y)];
+        } else {
+            this._pivot = null;
+        }
+    }
+
     _serialize(args) {
         var data = super._serialize(args);
 
@@ -109,6 +135,14 @@ Wick.Path = class extends Wick.Base {
         data.fontStyle = this._fontStyle;
         data.fontWeight = this._fontWeight;
         data.isPlaceholder = this._isPlaceholder;
+        data.pivot = this._pivot;
+        // The boil is already baked into data.json, only its settings need to be saved with it.
+        data.boilSettings = Wick.Boiling.normalizedSettings(this._boilSettings);
+        data.boiled = !!this._boiled;
+        data.boilVariation = this.boilVariation;
+        // The drawing the boil was made from, so a reopened project can still be boiled again from
+        // it. Only stored while a boil is baked in: an unboiled path is its own drawing.
+        data.boilSource = (this._boiled && this._boilSource) ? this._boilSource : null;
 
         return data;
     }
@@ -119,6 +153,22 @@ Wick.Path = class extends Wick.Base {
         this._fontStyle = data.fontStyle || 'normal';
         this._fontWeight = data.fontWeight || 400;
         this._isPlaceholder = data.isPlaceholder;
+        this._pivot = data.pivot || null;
+        this._boilSettings = Wick.Boiling.normalizedSettings(data.boilSettings);
+        this._boiled = !!data.boiled;
+        this._boilVariation = isFinite(data.boilVariation) ? data.boilVariation : Wick.Boiling.DEFAULT_VARIATION;
+        this._boilSource = data.boilSource ? Wick.Boiling._cloneJSON(data.boilSource) : null;
+        this.needReimport = true;
+    }
+
+    /**
+     * Called once a path that was loaded from a project is in place.
+     *
+     * A loaded path shows the geometry that is saved in the project (see Wick.Path.json), which is
+     * the drawing its boil started from, so the view remembers it right away.
+     */
+    onLoaded () {
+        if (this.isBoiled && this.boilAmount > 0) Wick.Boiling.restoreView(this);
     }
 
     /**
@@ -154,6 +204,269 @@ Wick.Path = class extends Wick.Base {
         this._json = json;
         this.needReimport = true;
         this.view.render();
+    }
+
+    /**
+     * Replace the source geometry and show it in the view right away.
+     *
+     * Unlike setting `json` this does not wait for the next render, so the view never draws geometry
+     * that belongs to a different state of the path (this is what the Line Boil uses, see
+     * Wick.Path.boil).
+     * @param {object} json - The new source json.
+     * @param {paper.Item|null} item - An item that already has been drawn from the new geometry (its
+     * points are moved onto the item the view imports, so the drawing does not jump on screen).
+     * @param {object|null} originalJSON - The geometry this one was derived from (i.e. before the
+     * Line Boil was applied). It is remembered by the view so tools can save edits to the item on
+     * screen without ever picking up the boil.
+     * @param {object|null} pose - The pose the given geometry was boiled at (remembered with it).
+     */
+    setJSONPreservingView (json, item, originalJSON, pose) {
+        this._json = Wick.Boiling._cloneJSON(json);
+        this.needReimport = true;
+
+        var view = this.view;
+        var existing = view._item;
+        var isPath = existing && existing.className === 'Path' && item && item.className === 'Path';
+
+        view.render();
+
+        // The imported item holds the exact values, moving the on screen points avoids a jump for
+        // items that are shown anyway (the canvas and the selection widget both draw them).
+        if (isPath && view._item && view._item !== existing && item.segments.length === view._item.segments.length) {
+            view._item.segments.forEach((segment, i) => segment.point.set(item.segments[i].point));
+        }
+
+        if (view._item && view._item.data) {
+            view._item.data.wickBoilSource = originalJSON || null;
+            view._item.data.wickBoilSourcePose = originalJSON ? (pose || null) : null;
+        }
+    }
+
+    /**
+     * Line Boil settings for this path.
+     * { enabled: boolean, amount: 0-10, smoothing: 0-100 }
+     * The boil only moves the points of vector geometry (paths and compound paths), it has no
+     * effect on rasters, text or shapes.
+     * @type {object}
+     */
+    get boilSettings() {
+        return Wick.Boiling.normalizedSettings(this._boilSettings);
+    }
+
+    set boilSettings(boilSettings) {
+        var settings = Wick.Boiling.normalizedSettings(boilSettings);
+        this._boilSettings = settings;
+    }
+
+    /**
+     * Persist a single boil setting, keeping the other two as they were.
+     * @param {string} key - enabled, amount or smoothing
+     * @param {*} value
+     */
+    _writeBoilSetting (key, value) {
+        var settings = Wick.Boiling.normalizedSettings(this._boilSettings);
+        settings[key] = value;
+        this._boilSettings = Wick.Boiling.normalizedSettings(settings);
+    }
+
+    /**
+     * Enable or disable the Line Boil on this path without touching amount/smoothing.
+     * @type {boolean}
+     */
+    get boiled() {
+        return this.boilSettings.enabled;
+    }
+
+    set boiled(boiled) {
+        this._writeBoilSetting('enabled', !!boiled);
+    }
+
+    /**
+     * Amount of Line Boil (how far the vector points may move).
+     * @type {number}
+     */
+    get boilAmount() {
+        return this.boilSettings.amount;
+    }
+
+    set boilAmount(amount) {
+        this._writeBoilSetting('amount', amount);
+    }
+
+    /**
+     * Smoothing of Line Boil. Lower values give more interesting / irregular results.
+     * @type {number}
+     */
+    get boilSmoothing() {
+        return this.boilSettings.smoothing;
+    }
+
+    set boilSmoothing(smoothing) {
+        this._writeBoilSetting('smoothing', smoothing);
+    }
+
+    /**
+     * A stable number derived from this path's UUID which offsets its boil in time.
+     * @type {number}
+     */
+    get boilSeed() {        if (this._boilSeedUUID !== this._uuid) {
+            var uuid = String(this._uuid || '');
+            var seed = 0;
+            for (var i = 0; i < uuid.length; i++) {
+                seed = (Math.imul(seed, 31) + uuid.charCodeAt(i)) | 0;
+            }
+            this._boilSeed = Math.abs(seed) % 997;
+            this._boilSeedUUID = this._uuid;
+        }
+        return this._boilSeed;
+    }
+
+    /**
+     * Which variation of the Line Boil is baked into this path.
+     *
+     * Every press of "Boil!" draws the path a little differently. The variation number decides
+     * which drawing is made, so it is stored on the path together with the geometry: saving,
+     * reopening and undo/redo all restore the exact variation that was baked.
+     * @type {number}
+     */
+    get boilVariation() {
+        if (!isFinite(this._boilVariation)) return Wick.Boiling.DEFAULT_VARIATION;
+        return Math.abs(Math.round(this._boilVariation)) % Wick.Boiling.VARIATIONS;
+    }
+
+    set boilVariation(variation) {
+        if (!isFinite(variation)) variation = Wick.Boiling.DEFAULT_VARIATION;
+        this._boilVariation = ((Math.round(variation) % Wick.Boiling.VARIATIONS) + Wick.Boiling.VARIATIONS) % Wick.Boiling.VARIATIONS;
+    }
+
+    /**
+     * The drawing this path's boil was made from (the geometry before any boil).
+     *
+     * The boil is baked into `json`, so `json` is the boiled drawing once a path has been boiled.
+     * Keeping the un-boiled drawing here is what makes repeated boiling safe: every "Boil!" click is
+     * calculated from these points, never from the previous boil, so the distortion can never
+     * accumulate no matter how many times the button is pressed.
+     *
+     * It is saved with the path, so a reopened project can still be boiled again from the drawing,
+     * and it is restored by undo/redo together with the variation.
+     * @type {object|null}
+     */
+    get boilSource() {
+        return this._boilSource || null;
+    }
+
+    set boilSource(source) {
+        this._boilSource = source ? Wick.Boiling._cloneJSON(source) : null;
+    }
+
+    /**
+     * The geometry a boil of this path must start from: the drawing, never a previous boil.
+     * @type {object}
+     */
+    get boilSourceJSON() {
+        var source = this._boilSource;
+        if (source && Wick.Boiling.isDeformableJSON(source)) return source;
+        return this.json;
+    }
+
+    /**
+     * Is the Line Boil baked into this path's geometry?
+     * Line Boiling is a manual, one time operation: it is never applied by selecting a path or by
+     * rendering the canvas, only by Wick.Path.boil().
+     * @type {boolean}
+     */
+    get isBoiled() {
+        return !!this._boiled;
+    }
+
+    /**
+     * Apply the Line Boil to this path.
+     *
+     * This is the only place where a boil is applied. The boiled geometry is calculated from the
+     * path's original geometry (never from a previous boil), so boiling a path again re-derives the
+     * result instead of stacking offsets on top of each other, and boiling a path that is already
+     * boiled simply replaces its boil.
+     * @param {string} [actionName] - Name of the undo step that contains this boil.
+     * @returns {Wick.Path[]} The paths that were boiled.
+     */
+    boil(actionName) {
+        return Wick.Path.boil(this, actionName);
+    }
+
+    /**
+     * Apply the Line Boil to one or more paths as a single undoable action.
+     *
+     * The result is ordinary path geometry: it is saved with the project, can be selected, edited and
+     * exported like any other drawing, and is restored by undo.
+     *
+     * Boiling several drawings at once (i.e. the drawings of several timeline frames) is what turns
+     * a one time distortion into an animated line boil: every drawing is baked at its own pose, so
+     * frame 1, 2, 3, ... each get a different, subtly related variation. See Wick.Boiling.poseForFrame.
+     * @param {Wick.Path[]|Wick.Path} paths
+     * @param {string} [actionName]
+     * @returns {Wick.Path[]} The paths that were boiled.
+     */
+    static boil(paths, actionName) {
+        if (!Array.isArray(paths)) paths = [paths];
+        paths = paths.filter(path => path && path instanceof Wick.Path);
+
+        if (paths.length === 0) return [];
+
+        var project = paths[0].project;
+        if (!project) return [];
+
+        var changed = [];
+        paths.forEach(path => {
+            if (!path.isBoilable) return;
+            if (path.project !== project) return;
+
+            // Every intentional boil is a new drawing of the shape: the next variation is never the
+            // one that is already on screen, so pressing "Boil!" repeatedly keeps producing fresh
+            // results instead of re-deriving the same distortion.
+            var variation = Wick.Boiling.nextVariation(path);
+
+            // The first boil remembers the drawing. Every later boil starts from that same drawing,
+            // so repeated clicks replace the boil instead of stacking on top of it.
+            if (!Wick.Boiling.isDeformableJSON(path.boilSource)) {
+                path.boilSource = path.json;
+            }
+
+            var pose = Wick.Boiling.poseForFrame(project, path.parentFrame, variation);
+            var json = Wick.Boiling.boiledJSON(path, pose, variation);
+
+            var previousVariation = path.boilVariation;
+            path.boilVariation = variation;
+            var applied = Wick.Boiling.applyBoiledJSON(path, json, path.boilSource);
+            if (!applied) path.boilVariation = previousVariation;
+
+            path._boiled = applied && path.boilAmount > 0;
+            changed.push(path);
+        });
+
+        if (changed.length === 0) return [];
+
+        changed.forEach(path => {
+            path._boilSettings = Wick.Boiling.normalizedSettings(Object.assign({}, path.boilSettings, { enabled: path._boiled }));
+        });
+
+        if (actionName !== false) {
+            project.history.pushState(
+                Wick.History.StateType.ONLY_VISIBLE_OBJECTS,
+                actionName || 'Line Boil'
+            );
+        }
+
+        return changed;
+    }
+
+    /**
+     * The paper.js json that should be used to draw this path.
+     * This is the path's own geometry (the boil is baked in when it is applied), so the drawing never
+     * changes on its own.
+     * @returns {object}
+     */
+    get viewJSON() {
+        return this.json;
     }
 
     /**
@@ -338,9 +651,27 @@ Wick.Path = class extends Wick.Base {
 
     /**
      * Update the JSON of the path based on the path on the view.
+     *
+     * This is how the tools (pencil, shapes, text, transforms, ...) save their edits. If the Line
+     * Boil is on, the view holds boiled geometry, so only the edit itself is written to the source
+     * json and the boil stays out of the data (see Wick.Boiling.mergeViewIntoSource).
      */
     updateJSON() {
-        this.json = this.view.exportJSON();
+        if (!this.view._item) {
+            this.needReimport = true;
+            return;
+        }
+        var merged = Wick.Boiling.mergeViewIntoSource(this.view._item, this.boilSourceJSON);
+        this.json = merged;
+
+        // A tool edit replaces the drawing a boil is made from, so the next "Boil!" is calculated
+        // from the edited artwork instead of resurrecting the pre-edit shape. Without a boil there is
+        // nothing to keep: the path's own json is the drawing.
+        if (this._boiled) {
+            this.boilSource = merged;
+        } else {
+            this._boilSource = null;
+        }
     }
 
     /**
@@ -483,5 +814,13 @@ Wick.Path = class extends Wick.Base {
 
     get isPlaceholder () {
         return this._isPlaceholder;
+    }
+
+    /**
+     * Can the Line Boil move the points of this path?
+     * @type {boolean}
+     */
+    get isBoilable () {
+        return Wick.Boiling.isDeformableJSON(this.json);
     }
 }

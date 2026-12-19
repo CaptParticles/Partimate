@@ -227,6 +227,34 @@ Wick.History = class {
         });
     }
 
+    /**
+     * The drawings that live on a set of frames.
+     * @param {Wick.Frame[]} frames
+     * @returns {Wick.Path[]}
+     */
+    _getPathsOfFrames(frames) {
+        var paths = [];
+        frames.forEach(frame => {
+            if (!frame || !frame.getChildren) return;
+            frame.getChildren('Path').forEach(path => {
+                if (path && paths.indexOf(path) === -1) paths.push(path);
+            });
+        });
+        return paths;
+    }
+
+    /**
+     * The drawings that live on the frames of a timeline selection.
+     *
+     * Used so a multi-frame Line Boil is captured by the history: the boil writes geometry into
+     * frames that are not under the playhead, and ONLY_VISIBLE_OBJECTS would otherwise restore just
+     * the playhead frame, leaving the other boiled frames behind after an undo.
+     * @returns {Wick.Path[]}
+     */
+    _getSelectedFramePaths() {
+        return this._getPathsOfFrames(this.project.selection.getSelectedObjects('Frame'));
+    }
+
     _getVisibleObjects() {
         var stateObjects = [];
 
@@ -268,6 +296,16 @@ Wick.History = class {
             frame.tweens.forEach(tween => {
                 stateObjects.push(tween);
             })
+        });
+
+        // drawings on the timeline frames that are not under the playhead.
+        //
+        // The snapshot used to contain only the artwork of the frames at the playhead, which is
+        // enough for canvas edits but not for anything that reaches other frames. A Line Boil over a
+        // timeline frame selection writes geometry into every selected frame, so undo/redo has to
+        // include those drawings or it would restore the playhead frame and leave the rest boiled.
+        this._getPathsOfFrames(this.project.activeTimeline.frames).forEach(path => {
+            if (stateObjects.indexOf(path) === -1) stateObjects.push(path);
         });
 
         return stateObjects;

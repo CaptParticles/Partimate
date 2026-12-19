@@ -18,15 +18,22 @@ const isTauri = () =>
 class VideoExport {
 
   static renderVideo = async (args) => {
-    let images = await VideoExport._generateProjectImages(args)
-    let soundInfo = [...args.project.soundsPlayed]
-    args.soundInfo = soundInfo
-    let audio = await VideoExport._generateAudioFile(args)
+    let { onError } = args
+    try {
+      let images = await VideoExport._generateProjectImages(args)
+      let soundInfo = [...args.project.soundsPlayed]
+      args.soundInfo = soundInfo
+      let audio = await VideoExport._generateAudioFile(args)
 
-    if (isTauri()) {
-      await VideoExport._exportNativeMP4({ images, audio, args })
-    } else {
-      await VideoExport._generateVideo({ images: images, audio: audio, args })
+      if (isTauri()) {
+        await VideoExport._exportNativeMP4({ images, audio, args })
+      } else {
+        await VideoExport._generateVideo({ images: images, audio: audio, args })
+      }
+    } catch (error) {
+      // Report instead of rejecting into the void: without this, a failed
+      // encode left the modal stuck on "Exporting video..." with no reason.
+      onError && onError(error)
     }
   }
 
@@ -119,7 +126,14 @@ class VideoExport {
     let { project, onProgress, onFinish } = args
 
     // Respects PUBLIC_URL so the /test deploy loads from /test/corelibs/ffmpeg/
-    const baseURL = window.location.origin + (process.env.PUBLIC_URL || '').replace(/\/?$/, '')
+    //
+    // PUBLIC_URL must be normalised before use:
+    //  - a production build bakes in "." (from "homepage": "./"), which used to
+    //    produce "http://host:3000./corelibs/..." and break every video export,
+    //  - a subfolder deploy bakes in "/test", which keeps its prefix,
+    //  - "." / "" / "/" all mean "served from the site root".
+    const publicUrl = (process.env.PUBLIC_URL || '/').replace(/\/+$/, '')
+    const baseURL = window.location.origin + (publicUrl === '.' ? '' : publicUrl)
 
     // Load the UMD bundle via script tag instead of letting webpack bundle the ESM version.
     // The ESM build creates a { type: 'module' } worker which disables importScripts(),

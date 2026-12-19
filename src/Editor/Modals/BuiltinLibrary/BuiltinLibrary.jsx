@@ -40,7 +40,8 @@ class BuiltinLibrary extends Component {
     if (window.__TAURI__) {
       return 'builtinlibrary/'; // resources folder will be flattened
     }
-    return process.env.PUBLIC_URL + '/builtinlibrary/';
+    // A production build bakes in "." for PUBLIC_URL, which is not a real prefix.
+    return (process.env.PUBLIC_URL === '.' ? '' : process.env.PUBLIC_URL) + '/builtinlibrary/';
   }
 
   render() {

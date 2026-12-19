@@ -36,13 +36,76 @@ $welcome-modal-padding: 28px;
   height: 100%;
 }
 
+// PARTIMATE 2025: The supplied artwork is 640x840 and its pink field is fully opaque, but the actual
+// illustration (wicklet + fringe + confetti + soft shadows) is NOT centered inside that box. Measured
+// against the art's own pink gradient it spans x=172..455, y=203..513, so its center sits at 49.0%
+// horizontally and 42.6% vertically of the image. Centring the <img> box therefore leaves the drawing
+// sitting too high, which was the original bug.
+//
+// The illustration is applied with background-size + background-position, and NOT with an
+// <img object-fit: cover>. An <img> has an intrinsic 640:840 ratio, which propagates through its
+// container, so a stretched wrapper made the image's own box line up with the panel and object-fit
+// silently did nothing. A background on a fixed-size panel has no intrinsic size, so it obeys the
+// rules below exactly.
+$welcome-art-center-x: 48.98;
+$welcome-art-center-y: 42.62;
+
+// background-position percentages map the leftover space linearly, so:
+//   visible offset = (position - 50%) * (rawness - 1),  rawness = drawn art h / panel h
+// Solving for "ink centre lands on panel centre" gives:
+//   position = 50% + (ink centre - 50%) / (rawness - 1)
+// (A drawing whose ink sits high, i.e. ink centre < 50%, therefore needs a percentage *above* 50%
+// so the art is pushed up and the ink comes down to the middle.)
+@function art-pos($rawness, $center) {
+  @return calc(50% + #{($center - 50) / ($rawness - 1)} * 1%);
+}
+
+// The desktop panel is 320x420, which is *exactly* the art's 640:840 ratio, so a plain `cover` fills
+// it with no slack and background-position would be a no-op. Drawing the art larger creates the room
+// to position within; all of the extra area is the art's own pink field, so nothing visibly changes.
+// 1.4 keeps the residual error to a couple of pixels (see art-pos); leaving the drawing where the
+// source file puts it is off by 34px.
+$welcome-art-zoom: 1.4;
+// Drawn height / panel height. The offset is re-solved from whatever this is.
+$welcome-art-rawness: 1.4;
+
+// Pink sampled from partimate_welcome.png, so uncovered areas blend into the artwork.
+$partimate-welcome-pink: #FFCFD1;
+
 #welcome-image-container {
   width: 50%;
   max-width: 320px;
+  overflow: hidden;
+  position: relative;
+  // Pink field sampled from the artwork, so any area the image does not cover matches the art
+  // exactly instead of showing the editor's grey panel colour.
+  background-color: $partimate-welcome-pink;
 }
 
-#welcome-image {
-  height: 100%;
+// The panel carries the artwork itself. Its size comes from the modal layout (50% wide, max 320px,
+// 420px tall), so no transform and no wrapper is needed to keep the drawing centred.
+.partimate-welcome-art {
+  position: absolute;
+  inset: 0;
+  background-image: url('../../../resources/splash-screens/partimate_welcome.png');
+  background-repeat: no-repeat;
+  // cover * $welcome-art-zoom: the small zoom is what leaves room to position within.
+  background-size: calc(100% * #{$welcome-art-zoom}) auto;
+  background-position: art-pos($welcome-art-rawness, $welcome-art-center-x)
+                       art-pos($welcome-art-rawness, $welcome-art-center-y);
+}
+
+// Mobile banner: the band is much wider than it is tall (297 x 140), so the art is drawn at the same
+// zoom of the band's width (416px wide, 546px tall) and most of the vertical middle is cropped. The
+// position is re-solved for this rawness so the illustration's own centre stays on the band's centre,
+// keeping the ghost and its confetti in frame instead of empty pink margin.
+.partimate-welcome-art--cover {
+  $mobile-banner-width: 297px;
+  $mobile-banner-height: 140px;
+  // Drawn height follows the art's own 640:840 ratio from the drawn width.
+  $rawness: ($mobile-banner-width * $welcome-art-zoom) * (840 / 640) / $mobile-banner-height; // 3.34
+  inset: 0;
+  background-position: art-pos($rawness, $welcome-art-center-x) art-pos($rawness, $welcome-art-center-y);
 }
 
 #welcome-message-container {
@@ -136,17 +199,22 @@ $welcome-modal-padding: 28px;
 .welcome-modal-mobile-image {
   display: block;
   width: 100%;
-  height: 100%;        /* required so object-fit can crop */
+  height: 100%;
   object-fit: cover;
-  object-position: center calc(100% + 45px);  /* show bottom part */
+  object-position: 50% 50%;
 }
 
 .welcome-modal-mobile-image-container {
   width: 99%;
   padding-top: 1%;
   padding-left: 1%;
-  height: 38%;
+  // Explicit height (rather than 38%, which was only resolvable because the image used to
+  // stretch) so the artwork wrapper can be sized from it without a circular dependency.
+  // Kept short enough that the banner stays a framing band and the text below it never gets
+  // covered by the artwork.
+  height: 140px;
   overflow: hidden;
+  position: relative;
 }
 
 .welcome-modal-mobile-content {
@@ -190,6 +258,22 @@ $welcome-modal-padding: 28px;
 
 .updates-list.small-modal li {
   font-size: 12px !important; 
+}
+
+// PARTIMATE 2025: mobile counterpart of the desktop heading above the update list. The colour is
+// set explicitly: without it the heading inherits the dark default and disappears against the
+// dark modal background.
+.welcome-modal-subtitle.small-modal {
+  color: $editor-modal-text-white;
+  font-size: 15px;
+  font-weight: bold;
+  margin-top: 8px;
+}
+
+.welcome-modal-youtube-link.small-modal {
+  color: $editor-modal-text-gray;
+  font-size: 13px;
+  margin-top: 8px;
 }
 
 #welcome-modal-mobile-accept {

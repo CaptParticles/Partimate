@@ -56,6 +56,11 @@ class EditorCore extends Component {
             // See: https://github.com/reactstrap/reactstrap/issues/894
             this.toggleBrushModes(false);
 
+            // The cursor transform modes popup has the same problem: it is anchored to a
+            // button that only exists while the cursor tool is active, so it has to be
+            // closed when the tool changes.
+            this.toggleCursorTransformModes(false);
+
             this.projectDidChange({ actionName: "Set Active Tool: " + newTool });
         }
     }
@@ -481,6 +486,25 @@ class EditorCore extends Component {
     setSelectionAttribute = (attribute, newValue) => {
         this.project.selection[attribute] = newValue;
         this.projectDidChange({ actionName: "Set Selection Attribute: " + attribute + ":" + newValue });
+    }
+
+    /**
+     * Applies the Line Boil to the selected drawings. This is what the "Boil!" button in the
+     * Inspector calls, and the only place in the editor where the Line Boil changes geometry.
+     *
+     * Works for both kinds of selection: selected drawings on the canvas, or the drawings on the
+     * selected timeline frames (each frame is baked at its own pose, so a range of frames becomes an
+     * animated line boil). Either way one click is one undoable operation.
+     * Boiling is a manual operation: it is never triggered by selecting, deselecting or rendering.
+     * @param {string} actionName Name of the action committed, to save to the history stack.
+     */
+    boilSelection = (actionName = "Line Boil") => {
+        let boiled = this.project.selection.boil(actionName);
+        if (boiled.length === 0) {
+            this.toast('Select a drawing, or timeline frames with drawings, to boil them.', 'warning');
+            return;
+        }
+        this.projectDidChange({ skipHistory: true, actionName });
     }
 
     /**
@@ -1332,7 +1356,17 @@ class EditorCore extends Component {
         }
 
         let onError = (message) => {
+            let detail = message && message.message ? message.message : String(message || 'Unknown error');
             console.error("Gif Render had an error with message: ", message);
+
+            this.setState({
+                renderStatusMessage: 'Failed to create GIF: ' + detail,
+                renderProgress: 0
+            });
+            this.updateToast(toastID, {
+                type: 'error',
+                text: "Failed to create .gif file: " + detail
+            });
         }
 
         let onFinish = (gifBlob) => {
@@ -1564,15 +1598,27 @@ class EditorCore extends Component {
         }
 
         let onError = (message) => {
+            let detail = message && message.message ? message.message : String(message || 'Unknown error');
             console.error("Video Render had an error with message: ", message);
+
+            // Surface the failure to the user and reset the export UI, otherwise
+            // the modal stays on "Exporting video..." forever with no reason given.
+            this.setState({
+                exporting: false,
+                renderProgress: 0,
+                renderStatusMessage: 'Failed to export video: ' + detail,
+            });
+            this.updateToast(toastID, {
+                type: 'error',
+                text: "Failed to create .mp4 file: " + detail,
+            });
         }
 
-        let onFinish = (message) => {
+        let onFinish = () => {
             this.updateToast(toastID, {
                 type: 'success',
                 text: "Successfully created .mp4 file."
             });
-            console.log("Video Render Complete: ", message);
 
             this.setState({
                 exporting: false,
@@ -1585,14 +1631,8 @@ class EditorCore extends Component {
             width: args.width,
             height: args.height,
             onProgress: onProgress,
-            onError: () => {
-                this.hideWaitOverlay();
-                onError();
-            },
-            onFinish: () => {
-                this.hideWaitOverlay();
-                onFinish();
-            },
+            onError: onError,
+            onFinish: onFinish,
         });
     }
     /**
@@ -1705,6 +1745,13 @@ class EditorCore extends Component {
         AudioExport.generateAudioFile({
             project: this.project,
         }).then((result) => {
+            if (!result) {
+                // No sounds are played by this project, so there is no audio to
+                // mix. Previously this downloaded a 9 byte file containing the
+                // text "undefined".
+                this.toast('This project has no audio to export.', 'error');
+                return;
+            }
             window.saveFileFromWick(new Blob([result]), 'audiotrack', '.wav');
         });
     }

@@ -54,6 +54,14 @@ import iconBrushPressure from 'resources/tool-icons/brushpressure.png';
 import iconRelativeBrushSize from 'resources/tool-icons/relativebrush.png';
 
 import iconBrushModeNone from 'resources/tool-icons/brush-mode-none.png';
+
+// Transform mode icons: the original artwork from StickmanRed's wick-editor,
+// commit 850891fb ("Mobile cursor modes (#45)"), reused unchanged.
+import iconCursorTransformModeUniform from 'resources/tool-icons/cursor-transform-mode-uniform.png';
+import iconCursorTransformModeFreescale from 'resources/tool-icons/cursor-transform-mode-freescale.png';
+import iconCursorTransformModeSkew from 'resources/tool-icons/cursor-transform-mode-skew.png';
+import iconCursorTransformModeSkewscale from 'resources/tool-icons/cursor-transform-mode-skewscale.png';
+
 import iconBrushModeInside from 'resources/tool-icons/brush-mode-inside.png';
 import iconBrushModeOutside from 'resources/tool-icons/brush-mode-outside.png';
 
@@ -177,14 +185,15 @@ import iconCopyForward from 'resources/tool-icons/copyForward.svg';
 import iconSplit from 'resources/tool-icons/split.svg';
 import iconLayerTween from 'resources/tool-icons/layerTween.svg';
 
-// Marks
-// mascot-mark-white.svg
-// mascot-mark-dark.svg
-// mascot-mark.svg
-import mascotMarkWhite from 'resources/logo-icons/CSFlashy.png';
-import mascotMarkDark from 'resources/logo-icons/CSFlashy.png';
-import mascotMark from 'resources/logo-icons/CSFlashy.png';
-import mascot from 'resources/logo-icons/CSFlashy.png';
+// Marks (Partimate logo artwork, generated from the official logo)
+// The former mascot-mark-light.png / mascot-mark-white.png were flat silhouette squares (a solid
+// pale-pink / white shape on transparency). At 24px in the menu bar the silhouette filled the
+// button, so the logo read as a distorted pink blob. All mark variants now use partimate-mark.png,
+// exported from the official logo source with even padding and its original proportions.
+import mascotMarkWhite from 'resources/logo-icons/partimate-mark.png';
+import mascotMarkDark from 'resources/logo-icons/partimate-mark.png';
+import mascotMark from 'resources/logo-icons/partimate-mark.png';
+import mascot from 'resources/logo-icons/partimate-mark.png';
 
 // Code Editor
 import iconClear from 'resources/tool-icons/clear.svg';
@@ -200,6 +209,7 @@ import iconCodeBack from 'resources/code-icons/back.svg';
 
 // Support Us
 import iconRedHeart from 'resources/support-us-icons/red-heart.svg';
+import iconYoutube from 'resources/support-us-icons/youtube.svg';
 
 const icons = {
   "brush":iconBrush,
@@ -317,6 +327,10 @@ const icons = {
   "mascotmarkwhite": mascotMarkWhite,
   "mascot": mascot,
   "brushmodenone": iconBrushModeNone,
+  "cursortransformmodefreescale": iconCursorTransformModeFreescale,
+  "cursortransformmodeuniform": iconCursorTransformModeUniform,
+  "cursortransformmodeskew": iconCursorTransformModeSkew,
+  "cursortransformmodeskewscale": iconCursorTransformModeSkewscale,
   "brushmodeinside": iconBrushModeInside,
   "brushmodeoutside": iconBrushModeOutside,
   "outliner": iconOutliner,
@@ -351,6 +365,7 @@ const icons = {
   "codeConsole": iconCodeConsole,
   "codeBack": iconCodeBack,
   "redheart": iconRedHeart,
+  "youtube": iconYoutube,
   "add-dark": iconAddDark,
   "upload-dark": iconUploadDark
 }

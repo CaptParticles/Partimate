@@ -102,6 +102,7 @@ class MobileInspector extends Component {
     this.tabsOptions = {
       transform : { label: 'transform', icon: transformIcon, iconActive: transformIconActive, iconAlt: "transform icon" },
       style: { label: 'style', icon: styleIcon, iconActive: styleIconActive, iconAlt: "style icon" },
+      lineBoil: { label: 'lineBoil', icon: styleIcon, iconActive: styleIconActive, iconAlt: "line boil icon" },
       font:  { label: 'font', icon: fontIcon, iconActive: fontIconActive, iconAlt: "font icon" },
       frameSettings: { label: 'frameSettings', icon: settingsIcon, iconActive: settingsIconActive, iconAlt: "setting icon" },
       layerSettings: { label: 'layerSettings', icon: settingsIcon, iconActive: settingsIconActive, iconAlt: "setting icon" },
@@ -772,6 +773,69 @@ class MobileInspector extends Component {
     )
   }
 
+  /* ------------------------------------------------------------------------- */
+  /* Line Boil                                                                 */
+  /* ------------------------------------------------------------------------- */
+
+  /**
+   * Can the Line Boil be used on the current selection?
+   * @returns {boolean} True if the Line Boil section should be displayed.
+   */
+  selectionHasLineBoil = () => {
+    let selectionType = this.props.getSelectionType();
+    return selectionType === 'path' || selectionType === 'multipath';
+  }
+
+  /**
+   * Renders the Line Boil section: the boil settings and the button that applies them.
+   * The settings never change any geometry by themselves; the boil is applied when "Boil!" is
+   * pressed, always calculated from the original (unboiled) geometry of each selected drawing.
+   */
+  renderLineBoil = () => {
+    let settings = this.getSelectionAttribute('boilSettings') || {};
+    let amount = settings.amount !== undefined ? settings.amount : this.getSelectionAttribute('boilAmount');
+    let smoothing = settings.smoothing !== undefined ? settings.smoothing : this.getSelectionAttribute('boilSmoothing');
+
+    return (
+      <div className="inspector-content" aria-label="Line Boil">
+        <div className="mobile-inspector-item">
+          <MobileInspectorNumericSlider
+            tooltip="Amount"
+            val={amount}
+            onChange={(val) => this.setSelectionAttribute('boilAmount', val)}
+            inputProps={{min: 0, max: 10, step: 0.1}}
+            id="inspector-boil-amount" />
+        </div>
+        <div className="mobile-inspector-item">
+          <MobileInspectorNumericSlider
+            tooltip="Smoothing"
+            val={smoothing}
+            onChange={(val) => this.setSelectionAttribute('boilSmoothing', val)}
+            inputProps={{min: 0, max: 100, step: 1}}
+            id="inspector-boil-smoothing" />
+        </div>
+        <div className="mobile-inspector-item">
+          <InspectorActionButton
+            action={{
+              icon: undefined,
+              tooltip: 'Boil!',
+              action: this.boilSelection,
+              id: 'boil',
+              color: 'dark-red',
+            }} />
+        </div>
+      </div>
+    )
+  }
+
+  /**
+   * Applies the Line Boil to the selection: one undoable action, one boil calculated from the
+   * original geometry of each selected drawing.
+   */
+  boilSelection = () => {
+    this.props.boilSelection('Line Boil: Boil!');
+  }
+
 
   /**
    * Renders the inspector view for clip animation type.
@@ -875,6 +939,13 @@ class MobileInspector extends Component {
     if (!Object.keys(this.inspectorTabs).includes(selectionType)) selectionType = "unknown";
 
     let tabNames = this.inspectorTabs[selectionType].concat([]);
+
+    // Paths with vector geometry get a Line Boil section in the style tab.
+    if (this.selectionHasLineBoil() && tabNames.includes('style')) {
+      let styleIndex = tabNames.indexOf('style');
+      tabNames.splice(styleIndex + 1, 0, 'lineBoil');
+    }
+
     let tabs = tabNames.filter(ele => ele !== 'name' && ele !== 'identifier').map(name => this.tabsOptions[name]);
 
     let actions = this.getAllActions();
@@ -899,6 +970,7 @@ class MobileInspector extends Component {
             tabs={tabs}>
             {tabNames.includes('transform') && <Fragment>{this.renderSelectionTransformProperties()}</Fragment>}
             {tabNames.includes('style') && <Fragment>{this.renderSelectionColor()}</Fragment>}
+            {tabNames.includes('lineBoil') && <Fragment>{this.renderLineBoil()}</Fragment>}
             {tabNames.includes('font') && <Fragment>{this.renderFontContent()}</Fragment>}
             {tabNames.includes('frameSettings') && <Fragment>{this.renderFrame()}</Fragment>}
             {tabNames.includes('layerSettings') && <Fragment>{this.renderLayer()}</Fragment>}

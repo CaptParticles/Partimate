@@ -74,11 +74,16 @@ Wick.View.Frame = class extends Wick.View {
         let children = this.model.drawable.map(object => {
             object.view.render();
             if (object.view.model instanceof Wick.Path) {
+                // Skip paths whose raster image could not be resolved yet; they
+                // get a reimport once they belong to a project.
+                if (object.view.item && object.view.item.wickUnresolvedRaster) {
+                    return null;
+                }
                 return object.view.item;
             } else {
                 return object.view.group;
             }
-        });
+        }).filter(child => child);
 
         this.objectsLayer.addChildren(children);
     }
@@ -114,10 +119,25 @@ Wick.View.Frame = class extends Wick.View {
                     project: this.model.project,
                     json: pathJSON
                 });
+                // The Line Boil state of an edited path must survive the edit.
+                // Without the variation and the stored source the path would silently
+                // lose its boil, and the next Boil! would regenerate from the already
+                // boiled geometry instead of the original drawing.
+                if (originalWickPath && originalWickPath instanceof Wick.Path) {
+                    wickPath.boilSettings = originalWickPath.boilSettings;
+                    wickPath.boilVariation = originalWickPath.boilVariation;
+                    if (originalWickPath.isBoiled && originalWickPath.boilSource) {
+                        wickPath.boilSource = originalWickPath.boilSource;
+                        wickPath._boiled = true;
+                    }
+                }
                 this.model.addPath(wickPath);
                 wickPath.fontWeight = originalWickPath ? originalWickPath.fontWeight : 400;
                 wickPath.fontStyle = originalWickPath ? originalWickPath.fontStyle : 'normal';
                 wickPath.identifier = originalWickPath ? originalWickPath.identifier : null;
+                wickPath.pivot = child.pivot
+                    ? [child.pivot.x, child.pivot.y]
+                    : (originalWickPath && originalWickPath.pivot ? originalWickPath.pivot : null);
                 child.name = wickPath.uuid;
             }
         }); // Update clip transforms
@@ -135,9 +155,11 @@ Wick.View.Frame = class extends Wick.View {
                     scaleX: child.scaling.x,
                     scaleY: child.scaling.y,
                     rotation: child.rotation,
+                    skewX: child.data.wickSkewX === undefined ? 0 : child.data.wickSkewX,
+                    skewY: child.data.wickSkewY === undefined ? 0 : child.data.wickSkewY,
                     opacity: child.opacity
-
                 });
+                wickClip.pivot = [child.pivot.x, child.pivot.y];
             }
         });
 

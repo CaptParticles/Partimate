@@ -27,6 +27,7 @@ import { Console } from 'console-feed'
 
 // Import Ace Editor and themes.
 import AceEditor from 'react-ace';
+import ace from 'ace-builds/src-noconflict/ace';
 import 'ace-builds/src-noconflict/mode-javascript';
 import 'ace-builds/src-noconflict/ext-searchbox';
 
@@ -40,6 +41,19 @@ import 'Editor/styles/PopOuts/_wickcodeeditor.css';
 
 import capitalize from 'Editor/Util/DataFunctions/capitalize';
 import ToolIcon from '../../Util/ToolIcon/ToolIcon';
+
+// Ace loads its language worker at runtime via importScripts(). The default
+// location is derived from the page URL, which resolves to a 404 in Partimate
+// and throws an uncaught NetworkError that takes down the whole editor. Point
+// Ace at the copies shipped in public/corelibs/ace instead.
+//
+// moduleUrl() prefers `<component>Path` over basePath, so workerPath must be
+// set explicitly; modePath/themePath are set too for consistency.
+const aceBasePath = `${process.env.PUBLIC_URL === '.' ? '' : (process.env.PUBLIC_URL || '')}/corelibs/ace`;
+ace.config.set('basePath', aceBasePath);
+ace.config.set('workerPath', aceBasePath);
+ace.config.set('modePath', aceBasePath);
+ace.config.set('themePath', aceBasePath);
 
 const editorThemes = [
   {

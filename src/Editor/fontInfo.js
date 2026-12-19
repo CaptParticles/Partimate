@@ -9,8 +9,15 @@ class FontInfoInterface extends Object {
         
     }
 
+    // A production build bakes in "." for PUBLIC_URL, which would request
+    // "http://host:3000./fonts/..." and fail to load any fonts.
+    static _publicUrl = () => {
+        const publicUrl = process.env.PUBLIC_URL;
+        return (publicUrl === '.' ? '' : publicUrl) || '';
+    }
+
     _getAllFontInfo = () => {
-        fetch (process.env.PUBLIC_URL + '/fonts/fontList.json')
+        fetch (FontInfoInterface._publicUrl() + '/fonts/fontList.json')
         .then((response) => response.json())
         .then((data) => {
             this.allFontInfo = data;
@@ -120,7 +127,7 @@ class FontInfoInterface extends Object {
       let folderName = font + '/'
       let fontFileName = font + "_" + weight + variant + '.ttf';
 
-      fetch (process.env.PUBLIC_URL + '/fonts/' + folderName + fontFileName)
+      fetch (FontInfoInterface._publicUrl() + '/fonts/' + folderName + fontFileName)
       .then((response) => response.blob())
       .then((data) => {
           data.hasFont = false;

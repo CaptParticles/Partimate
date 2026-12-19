@@ -1036,11 +1036,148 @@ orderDynamicFrames() {
     }
 
     /**
+     * The layers targeted by a timeline operation.
+     *
+     * A timeline selection is made of frames (and sometimes tween markers or layers).
+     * An operation must run on every selected layer, not just the active one. When frames
+     * from the same layer are selected more than once the layer is only returned once, so
+     * a multi-frame selection can never create duplicate keyframes/tweens on one layer.
+     *
+     * If nothing is selected, the active layer is the target, preserving the original
+     * single-layer workflow.
+     *
+     * @returns {Wick.Layer[]} The layers to operate on, in timeline order.
+     */
+    getSelectedTimelineLayers() {
+        var timeline = this.activeTimeline;
+        if (!timeline) return [];
+
+        var layers = [];
+        var seen = {};
+
+        var addLayer = layer => {
+            if (!layer || layer.parentTimeline !== timeline || seen[layer.uuid]) return;
+            seen[layer.uuid] = true;
+            layers.push(layer);
+        };
+
+        this.selection.getSelectedObjects('Timeline').forEach(object => {
+            if (object instanceof Wick.Layer) {
+                addLayer(object);
+            } else if (object instanceof Wick.Frame) {
+                addLayer(object.parentLayer);
+            } else if (object instanceof Wick.Tween) {
+                addLayer(object.parentFrame && object.parentFrame.parentLayer);
+            }
+        });
+
+        if (layers.length === 0) {
+            addLayer(this.activeLayer);
+        }
+
+        // Process in visual order so the operation is deterministic.
+        return timeline.layers.filter(layer => seen[layer.uuid]);
+    }
+
+    /**
+     * Snapshot the project so a failed bulk operation can be rolled back as a whole.
+     * @returns {object[]} A serialized project state.
+     */
+    _saveTimelineOperationState() {
+        return this.history._generateState(Wick.History.StateType.ALL_OBJECTS);
+    }
+
+    /**
+     * Restore a snapshot created by _saveTimelineOperationState.
+     * @param {object[]} state
+     */
+    _restoreTimelineOperationState(state) {
+        if (state) this.history._recoverState(state);
+    }
+
+    /**
+     * Insert a keyframe on every selected layer at the playhead.
+     *
+     * The playhead is the destination, regardless of where the selected frames
+     * originally are. Frames are split exactly like the single-layer
+     * Wick.Layer#insertKeyframe operation, so artwork, object types and frame
+     * timing are preserved. Selecting several frames on the same layer still
+     * produces only one keyframe on that layer.
+     *
+     * The whole operation is atomic: if a layer fails, every layer is restored.
+     *
+     * @param {number} playheadPosition - Destination frame. Defaults to the timeline playhead.
+     * @returns {Wick.Frame[]} The created/existing keyframes.
+     */
+    insertKeyframesAtPlayhead(playheadPosition) {
+        var timeline = this.activeTimeline;
+        if (!timeline) return [];
+
+        if (playheadPosition === undefined) {
+            playheadPosition = timeline.playheadPosition;
+        }
+
+        playheadPosition = Number(playheadPosition);
+        if (!Number.isFinite(playheadPosition) || playheadPosition < 1) {
+            throw new Error('insertKeyframesAtPlayhead: playheadPosition must be a positive number');
+        }
+        playheadPosition = Math.floor(playheadPosition);
+
+        var layers = this.getSelectedTimelineLayers();
+        if (layers.length === 0) return [];
+
+        // Validate before changing anything.
+        layers.forEach(layer => {
+            if (layer.parentTimeline !== timeline) {
+                throw new Error('insertKeyframesAtPlayhead: selected layer is not on the active timeline');
+            }
+        });
+
+        var state = this._saveTimelineOperationState();
+        var frames = [];
+
+        try {
+            layers.forEach(layer => {
+                var frame = layer.insertKeyframe(playheadPosition);
+                if (frame) frames.push(frame);
+            });
+        } catch (error) {
+            this._restoreTimelineOperationState(state);
+            throw error;
+        }
+
+        return frames;
+    }
+
+    /**
+     * Alias for the Add Keyframe action used by the timeline buttons.
+     * @param {number} playheadPosition
+     * @returns {Wick.Frame[]}
+     */
+    insertKeyframe(playheadPosition) {
+        return this.insertKeyframesAtPlayhead(playheadPosition);
+    }
+
+    /**
      * A tween can be created if frames are selected or if there is a frame under the playhead on the active layer.
      */
     get canCreateTween() {
-        // Frames are selected, a tween can be created
         var selectedFrames = this.selection.getSelectedObjects('Frame');
+        var selectedLayers = this.getSelectedTimelineLayers();
+
+        // A multi-layer selection is applicable if any of its layers can be tweened
+        // at the playhead. An empty layer must not disable the whole operation.
+        if (selectedLayers.length > 1) {
+            var playheadPosition = this.activeTimeline ? this.activeTimeline.playheadPosition : 1;
+
+            return selectedLayers.some(layer => {
+                var frame = layer.getFrameAtPlayheadPosition(playheadPosition);
+                return (frame && (frame.contentful || frame.tweens.length > 0)) ||
+                    selectedFrames.some(selectedFrame => selectedFrame.parentLayer === layer && selectedFrame.contentful);
+            });
+        }
+
+        // Frames are selected, a tween can be created
         if (selectedFrames.length > 0) {
             // Make sure you can only create tweens on contentful frames
             if (selectedFrames.find(frame => {
@@ -1053,6 +1190,7 @@ orderDynamicFrames() {
         }
 
         // There is a frame under the playhead on the active layer, a tween can be created
+        if (!this.activeLayer) return false;
         var activeFrame = this.activeLayer.activeFrame;
         if (activeFrame) {
             // ...but only if that frame is contentful
@@ -1063,19 +1201,143 @@ orderDynamicFrames() {
     }
 
     /**
-     * Create a new tween on all selected frames OR on the active frame of the active layer.
+     * Create a tween on every selected layer at the playhead.
+     *
+     * The playhead is the source of the tween on each layer. If the playhead is
+     * inside a held exposure, that exposure is first split so the tween starts
+     * exactly at the playhead. The tween destination is the next keyframe on
+     * that same layer, which may be at a different position on each layer.
+     *
+     * Single-layer selections keep the original behavior of creating a tween
+     * on each selected frame.
+     *
+     * @param {number} playheadPosition - Optional operation position.
+     * @returns {Wick.Frame[]} The frames that received a tween.
      */
-    createTween() {
+    createTween(playheadPosition) {
         var selectedFrames = this.selection.getSelectedObjects('Frame');
-        if (selectedFrames.length > 0) {
-            // Create a tween on all selected frames
-            this.selection.getSelectedObjects('Frame').forEach(frame => {
-                frame.createTween();
-            });
-        } else {
-            // Create a tween on the active frame
-            this.activeLayer.activeFrame.createTween();
+        var layers = this.getSelectedTimelineLayers();
+
+        // Preserve the original single-layer behavior exactly.
+        if (layers.length <= 1) {
+            if (selectedFrames.length > 0) {
+                selectedFrames.forEach(frame => {
+                    frame.createTween();
+                });
+                return selectedFrames;
+            } else if (this.activeLayer && this.activeLayer.activeFrame) {
+                this.activeLayer.activeFrame.createTween();
+                return [this.activeLayer.activeFrame];
+            }
+            return [];
         }
+
+        var timeline = this.activeTimeline;
+        if (!timeline) return [];
+
+        if (playheadPosition === undefined) {
+            playheadPosition = timeline.playheadPosition;
+        }
+
+        playheadPosition = Number(playheadPosition);
+        if (!Number.isFinite(playheadPosition) || playheadPosition < 1) {
+            throw new Error('createTween: playheadPosition must be a positive number');
+        }
+        playheadPosition = Math.floor(playheadPosition);
+
+        var state = this._saveTimelineOperationState();
+        var tweenedFrames = [];
+
+        try {
+            layers.forEach(layer => {
+                var frame = layer.getFrameAtPlayheadPosition(playheadPosition);
+
+                // Make sure the tween starts at the playhead, even when the playhead
+                // is in the middle of a held exposure.
+                if (frame && frame.start !== playheadPosition && frame.length > 1) {
+                    frame = layer.insertKeyframe(playheadPosition);
+                } else if (!frame) {
+                    frame = layer.insertKeyframe(playheadPosition);
+                }
+
+                if (frame) {
+                    frame.createTween();
+                    tweenedFrames.push(frame);
+                }
+            });
+        } catch (error) {
+            this._restoreTimelineOperationState(state);
+            throw error;
+        }
+
+        return tweenedFrames;
+    }
+
+    /**
+     * True if the current timeline selection contains a classic tween that can be
+     * converted into keyframes. A tween diamond counts as its parent frame.
+     * @type {boolean}
+     */
+    get canConvertSelectedFramesToKeyframes() {
+        return this.selection.getSelectedObjects('Timeline').some(object => {
+            if (object instanceof Wick.Frame) {
+                return !!(object.parentLayer && object.tweens.length > 0);
+            }
+
+            if (object instanceof Wick.Tween) {
+                return !!(object.parentFrame && object.parentFrame.parentLayer && object.parentFrame.tweens.length > 0);
+            }
+
+            return false;
+        });
+    }
+
+    /**
+     * Convert the classic tweens that own the selected timeline frames into
+     * independent keyframes. Selecting a tween selects its parent frame.
+     * @returns {Wick.Frame[]} The frames created by the conversion.
+     */
+    convertSelectedFramesToKeyframes() {
+        var framesToConvert = [];
+
+        this.selection.getSelectedObjects('Timeline').forEach(object => {
+            var frame = null;
+
+            if (object instanceof Wick.Frame) {
+                frame = object;
+            } else if (object instanceof Wick.Tween) {
+                frame = object.parentFrame;
+            }
+
+            if (frame && frame.parentLayer && frame.tweens.length > 0 && framesToConvert.indexOf(frame) === -1) {
+                framesToConvert.push(frame);
+            }
+        });
+
+        var convertedFrames = [];
+
+        framesToConvert.forEach(frame => {
+            convertedFrames = convertedFrames.concat(frame.convertTweenToKeyframes());
+        });
+
+        if (convertedFrames.length > 0) {
+            var activeTimeline = this.activeTimeline;
+            var activeLayer = this.activeLayer;
+            var playhead = activeTimeline ? activeTimeline.playheadPosition : -1;
+
+            var frameToSelect = convertedFrames.find(frame => {
+                return activeTimeline && frame.parentLayer === activeLayer && frame.inPosition(playhead);
+            }) || convertedFrames[0];
+
+            this.selection.clear();
+
+            if (frameToSelect && frameToSelect.parentLayer) {
+                frameToSelect.parentLayer.activate();
+                this.selection.select(frameToSelect);
+            }
+        }
+
+        return convertedFrames;
     }
 
     /**
@@ -1083,7 +1345,22 @@ orderDynamicFrames() {
      */
     tryToAutoCreateTween() {
         var frame = this.activeFrame;
-        if (frame.tweens.length > 0 && !frame.getTweenAtPosition(frame.getRelativePlayheadPosition())) {
+        if (!frame || frame.tweens.length === 0) return;
+
+        var playheadPosition = frame.getRelativePlayheadPosition();
+        var tween = frame.getTweenAtPosition(playheadPosition);
+        var clip = frame.clips[0];
+
+        if (tween && clip) {
+            // We are editing an existing tween keyframe.
+            // Store the edited clip transform on that tween keyframe.
+            tween.transformation = clip.transformation.copy();
+            return;
+        }
+
+        if (!tween) {
+            // We are between tween keyframes.
+            // Create a new keyframe using the edited/interpolated state.
             frame.createTween();
         }
     }
@@ -1990,19 +2267,37 @@ orderDynamicFrames() {
         // Put the project canvas inside a div that's the same size as the project so the frames render at the correct resolution.
         let container = window.document.createElement('div');
 
-        container.style.width  = (args.width/window.devicePixelRatio)+'px';
-        container.style.height = (args.height/window.devicePixelRatio)+'px';
         window.document.body.appendChild(container);
         renderCopy.view.canvasContainer = container;
-        renderCopy.view.resize();
 
-        // Calculate the zoom needed to fit the project into the requested container width/height
-        var zoom = 1;
-        if (args.height < args.width) {
-            zoom = args.height / this.height;
+        // Force the canvas' backing store to exactly the requested pixel size.
+        //
+        // View.resize() derives the canvas size from the container's CSS size
+        // (offsetWidth), which the browser rounds down to a whole CSS pixel. On
+        // any display whose devicePixelRatio is not 1, dividing and then
+        // re-multiplying does not round-trip: 720 / 1.26 = 571.43px becomes 571px,
+        // and the canvas ends up 719x480 instead of 720x480. Video export then
+        // fails because libx264 rejects odd dimensions ("width not divisible by
+        // 2"), and image sequences/GIFs are silently resampled.
+        //
+        // Rendering at pixelRatio 1 and setting viewSize directly (paper's
+        // viewSize is in CSS pixels) makes the backing store exactly the
+        // requested size on every display.
+        var paperView = renderCopy.view.paper ? renderCopy.view.paper.view : null;
+        if (paperView) {
+            container.style.width = args.width + 'px';
+            container.style.height = args.height + 'px';
+            renderCopy.view.lockRenderSize(args.width, args.height);
         } else {
-            zoom = args.width / this.width;
+            container.style.width  = (args.width/window.devicePixelRatio)+'px';
+            container.style.height = (args.height/window.devicePixelRatio)+'px';
+            renderCopy.view.resize();
         }
+
+        // Calculate the zoom needed so the project fills the requested output size.
+        // Both axes use the same scale so the artwork keeps its aspect ratio and
+        // is centered rather than stretched.
+        var zoom = Math.min(args.width / this.width, args.height / this.height);
 
         // Set the initial state of the project.
         renderCopy.focus = renderCopy.root;
@@ -2033,6 +2328,14 @@ orderDynamicFrames() {
                 if (currentPos >= numMaxFrameImages) {
                     // reset autoUpdate back to normal
                     renderCopy.view.paper.view.autoUpdate = true;
+
+                    // Restore the display pixel ratio that export rendering overrode,
+                    // so the editor canvas stays sharp afterwards. paper exposes
+                    // pixelRatio as a getter only, so use the backing field.
+                    renderCopy.view.lockRenderSize(null, null);
+                    if (paperView) {
+                        paperView._pixelRatio = window.devicePixelRatio;
+                    }
 
                     this.view.canvasContainer = oldCanvasContainer;
                     this.view.resize();

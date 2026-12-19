@@ -172,12 +172,18 @@ Wick.View.Clip = class extends Wick.View {
 
         //this._radius = null;
 
-        this.group.pivot = new this.paper.Point(0,0);
+        const clipPivot = this.model.pivot || [0, 0];
+        this.group.pivot = new this.paper.Point(clipPivot[0], clipPivot[1]);
         this.group.position.x = this.model.transformation.x;
         this.group.position.y = this.model.transformation.y;
         this.group.scaling.x = this.model.transformation.scaleX;
         this.group.scaling.y = this.model.transformation.scaleY;
         this.group.rotation = this.model.transformation.rotation;
+        const skewX = this.model.transformation.skewX || 0;
+        const skewY = this.model.transformation.skewY || 0;
+        this.group.data.wickSkewX = skewX;
+        this.group.data.wickSkewY = skewY;
+        this.group.skew(skewX, skewY);
         this.group.opacity = this.model.transformation.opacity;
     }
 
@@ -206,12 +212,14 @@ Wick.View.Clip = class extends Wick.View {
         });
         group.addChild(border);
 
-        group.pivot = new this.paper.Point(0,0);
+        const borderPivot = this.model.pivot || [0, 0];
+        group.pivot = new this.paper.Point(borderPivot[0], borderPivot[1]);
         group.position.x = this.model.transformation.x;
         group.position.y = this.model.transformation.y;
         group.scaling.x = this.model.transformation.scaleX;
         group.scaling.y = this.model.transformation.scaleY;
         group.rotation = this.model.transformation.rotation;
+        group.skew(this.model.transformation.skewX || 0, this.model.transformation.skewY || 0);
 
         return group;
     }

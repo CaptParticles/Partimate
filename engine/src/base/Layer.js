@@ -203,10 +203,9 @@ Wick.Layer = class extends Wick.Base {
 
         playheadPosition = Math.floor(playheadPosition);
 
-        // Already on a keyframe/frame boundary: do not duplicate it.
         var existingFrame = this.getFrameAtPlayheadPosition(playheadPosition);
+
         if (!existingFrame) {
-            // There is no frame at this position. Create a blank keyframe.
             var blankFrame = new Wick.Frame({
                 start: playheadPosition,
                 end: playheadPosition,
@@ -223,22 +222,77 @@ Wick.Layer = class extends Wick.Base {
             return existingFrame;
         }
 
-        // Copy the complete frame tree so paths, clips, and nested data are
-        // independent objects instead of shared references.
+        // A frame that is only one frame long cannot be split: there is nothing
+        // to put on the other side of the playhead. Copying it and leaving it
+        // behind would silently drop the artwork, so keep the frame as-is.
+        if (existingFrame.length <= 1) {
+            return existingFrame;
+        }
+
+        var originalEnd = existingFrame.end;
+        var splitPosition = playheadPosition - existingFrame.start + 1;
+
+        // Creating a keyframe must never change what the artwork *is*.
+        // Wrapping objects into a Wick.Clip is the job of createTween() (and of
+        // Make Clip), which run only when a tween or clip is actually requested.
+        // Doing it here turned every object on the frame into a Clip.
+        var splitTween = existingFrame.getActiveTween();
+        var splitTransformation = splitTween
+            ? splitTween.transformation.copy()
+            : null;
+
         var newFrame = existingFrame.copy();
 
-        // The original frame becomes the first part of the hold.
-        var originalEnd = existingFrame.end;
         existingFrame.end = playheadPosition - 1;
 
-        // The copied frame becomes the new keyframe and keeps the remainder
-        // of the original frame's duration.
+        existingFrame.tweens.slice().forEach(tween => {
+            if (tween.playheadPosition >= splitPosition) {
+                tween.remove();
+            }
+        });
+
+        if (splitTransformation) {
+            existingFrame.addTween(new Wick.Tween({
+                playheadPosition: existingFrame.length,
+                transformation: splitTransformation.copy(),
+            }));
+        }
+
         newFrame.start = playheadPosition;
         newFrame.end = originalEnd;
 
-        // Do not use addFrame()/resolveGaps() here: the original and copied
-        // frames already form one continuous pair and must not be altered.
+        newFrame.tweens.slice().forEach(tween => {
+            if (tween.playheadPosition < splitPosition) {
+                tween.remove();
+            } else {
+                tween.playheadPosition =
+                    tween.playheadPosition - splitPosition + 1;
+            }
+        });
+
+        if (splitTransformation) {
+            var existingStartTween = newFrame.getTweenAtPosition(1);
+
+            if (existingStartTween) {
+                existingStartTween.remove();
+            }
+
+            newFrame.addTween(new Wick.Tween({
+                playheadPosition: 1,
+                transformation: splitTransformation.copy(),
+            }));
+        }
+
         this.addChild(newFrame);
+
+        // The copy was taken while it had no parent, so image paths inside it
+        // could not resolve their image assets yet. Now that the frame belongs to
+        // this layer (and therefore to a project) let them render properly.
+        newFrame.getChildren('Path').forEach(path => {
+            if (path.needReimport) {
+                path.view.render();
+            }
+        });
 
         return newFrame;
     }

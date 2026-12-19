@@ -109,6 +109,9 @@ Wick.Selection = class extends Wick.Base {
             "singleFrameNumber",
             "isSynced",
             "isGraphic",
+            "boilSettings",
+            "boilAmount",
+            "boilSmoothing",
         ];
     }
 
@@ -910,6 +913,165 @@ Wick.Selection = class extends Wick.Base {
         return this._setSingleAttribute('fullRotations', fullRotations);
     }
 
+    /* ----------------------------------------------------------------------------------- */
+    /* Line Boil                                                                           */
+    /* ----------------------------------------------------------------------------------- */
+
+    /**
+     * The Line Boil settings of the selection. When several paths with different settings are
+     * selected, the most common setting is reported.
+     * @type {object} {enabled, amount, smoothing}
+     */
+    get boilSettings () {
+        var paths = this.getSelectedObjects('Path');
+        if (paths.length === 0) {
+            var defaults = Wick.Boiling.DEFAULT_SETTINGS;
+            return { enabled: false, amount: defaults.amount, smoothing: defaults.smoothing };
+        }
+        return this._mostCommonPathSetting(path => path.boilSettings);
+    }
+
+    /**
+     * Set the full Line Boil settings of every selected path, in one undoable step.
+     * @param {object} boilSettings - {enabled, amount, smoothing}
+     */
+    set boilSettings (boilSettings) {
+        this.getSelectedObjects('Path').forEach(path => {
+            path.boilSettings = boilSettings;
+        });
+    }
+
+    /**
+     * True if the Line Boil is enabled on the selection.
+     * This is a setting: changing it never changes any geometry. The boil itself is applied by
+     * Wick.Selection.boil().
+     * @type {boolean}
+     */
+    get boiling () {
+        return this._mostCommonPathSetting(path => path.boiled);
+    }
+
+    /**
+     * How far the vector points of the selection are moved by the Line Boil. (0 - 10)
+     * @type {number}
+     */
+    get boilAmount () {
+        return this._mostCommonPathSetting(path => path.boilAmount);
+    }
+
+    set boilAmount (boilAmount) {
+        this._setBoilSetting('boilAmount', boilAmount);
+    }
+
+    /**
+     * The smoothing of the Line Boil on the selection. (0 - 100, lower = more irregular)
+     * @type {number}
+     */
+    get boilSmoothing () {
+        return this._mostCommonPathSetting(path => path.boilSmoothing);
+    }
+
+    set boilSmoothing (boilSmoothing) {
+        this._setBoilSetting('boilSmoothing', boilSmoothing);
+    }
+
+    /**
+     * Write one Line Boil setting onto every drawing the "Boil!" button would process.
+     *
+     * This is how the Inspector sliders reach the engine for both kinds of selection: a canvas
+     * selection updates the selected drawings, a timeline selection updates the drawings on the
+     * selected frames. Writing a setting never changes geometry.
+     * @param {string} attributeName - boilAmount or boilSmoothing.
+     * @param {*} value
+     */
+    _setBoilSetting (attributeName, value) {
+        var targets = this.getSelectedObjects('Path');
+        if (targets.length === 0) targets = this.boilablePaths();
+        targets.forEach(path => {
+            path[attributeName] = value;
+        });
+    }
+
+    /**
+     * Boil the selected drawings, now.
+     *
+     * This is the only operation that changes geometry for the Line Boil: it is exactly what the
+     * "Boil!" button in the Inspector does. Selecting paths, changing settings and redrawing never
+     * boil anything.
+     *
+     * Two selections are supported, and both use the same button:
+     *  - Path / multi-path (canvas selection): the selected drawings are boiled.
+     *  - Frame / multi-frame (timeline selection): the drawings on the selected frames are boiled.
+     *    Each frame is baked at its own pose (see Wick.Boiling.poseForFrame), so boiling a range of
+     *    frames produces a different variation per frame, i.e. an animated line boil.
+     * @param {string} [actionName] - Name of the undo step.
+     * @returns {Wick.Path[]} The paths that were boiled.
+     */
+    boil (actionName) {
+        return Wick.Path.boil(this.boilablePaths(), actionName);
+    }
+
+    /**
+     * The drawings that "Boil!" should process for the current selection.
+     *
+     * A canvas selection boils the selected drawings. A timeline selection boils the drawings of the
+     * selected frames. Nothing is boiled unless the user pressed "Boil!".
+     * @returns {Wick.Path[]}
+     */
+    boilablePaths () {
+        var selectedPaths = this.getSelectedObjects('Path');
+        if (selectedPaths.length > 0) return selectedPaths;
+
+        var paths = [];
+        var seen = {};
+        this.getSelectedObjects('Frame').forEach(frame => {
+            if (!frame) return;
+            // Frames that are selected but not under the playhead are still processed: a timeline
+            // selection is a range of frames to boil, not just whatever happens to be on screen.
+            // Layers the user has hidden or locked are skipped, like they are on the canvas.
+            var layer = frame.parentLayer;
+            if (layer && (layer.hidden || layer.locked)) return;
+            // Only the frame's own artwork. A frame that holds nothing (a held exposure that simply
+            // extends the previous drawing) contributes no paths, and its neighbours are untouched.
+            frame.getChildren('Path').forEach(path => {
+                if (!path || seen[path.uuid]) return;
+                seen[path.uuid] = true;
+                paths.push(path);
+            });
+        });
+
+        return paths;
+    }
+
+    /**
+     * The Line Boil settings reported for the current selection.
+     *
+     * A canvas selection reports its drawings' settings; a timeline selection reports the settings
+     * of the drawings on the selected frames, so the Inspector shows meaningful values there too.
+     * @param {function} getter - Called with each candidate path.
+     */
+    _mostCommonPathSetting (getter) {
+        var paths = this.getSelectedObjects('Path');
+        if (paths.length === 0) paths = this.boilablePaths();
+        if (paths.length === 0) return undefined;
+
+        var counts = {};
+        var values = {};
+        paths.forEach(path => {
+            var value = getter(path);
+            var key = JSON.stringify(value);
+            values[key] = value;
+            counts[key] = (counts[key] || 0) + 1;
+        });
+
+        var bestKey = null;
+        Object.keys(counts).forEach(key => {
+            if (bestKey === null || counts[key] > counts[bestKey]) bestKey = key;
+        });
+
+        return values[bestKey];
+    }
+
     /**
      * The filename of the selected asset. Read only.
      * @type {string}
@@ -1005,18 +1167,26 @@ Wick.Selection = class extends Wick.Base {
                 y: selectedObject.transformation.y,
             }
         } else {
-            // Path selected or multiple objects selected: Reset rotation and use center for pivot point
+            // Paths and multiple selections use an unrotated transform widget.
             this._widgetRotation = 0;
+            var selectedBounds = this.view._getSelectedObjectsBounds();
 
-            var boundsCenter = this.view._getSelectedObjectsBounds().center;
-            this._pivotPoint = {
-                x: boundsCenter.x,
-                y: boundsCenter.y,
-            };
+            if (this.numObjects === 1 && selectedObject instanceof Wick.Path &&
+                Array.isArray(selectedObject.pivot) && selectedObject.view && selectedObject.view.item) {
+                var localPivot = new paper.Point(selectedObject.pivot[0], selectedObject.pivot[1]);
+                var globalPivot = selectedObject.view.item.localToGlobal(localPivot);
+                this._pivotPoint = { x: globalPivot.x, y: globalPivot.y };
+            } else {
+                var boundsCenter = selectedBounds.center;
+                this._pivotPoint = {
+                    x: boundsCenter.x,
+                    y: boundsCenter.y,
+                };
+            }
 
             // Always pull original size values.
-            this._originalWidth = this.view._getSelectedObjectsBounds().width;
-            this._originalHeight = this.view._getSelectedObjectsBounds().height;
+            this._originalWidth = selectedBounds.width;
+            this._originalHeight = selectedBounds.height;
         }
     }
 

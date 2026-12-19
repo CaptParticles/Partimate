@@ -37,7 +37,7 @@ $delete-button-padding: 4px;
 }
 
 .inspector-script-window-row-color-bar.blue-bar {
-    background-color: #05B8FF; //$wick-active-blue;
+    background-color: $wick-active-blue-light; // PARTIMATE 2025: followed the active accent to brand red
 }
 
 .inspector-script-window-row-color-bar.green-bar {

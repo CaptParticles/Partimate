@@ -108,6 +108,19 @@ Wick.ToolSettings = class {
             name: 'brushMode',
             default: 'none',
             options: ['none', 'behind', 'inside']
+        }, {
+            /**
+             * How the selection widget's scale/skew handles behave with the cursor.
+             * Restored from the original Partimate transform modes.
+             * "freescale": each axis scales independently (Shift restores proportions)
+             * "uniform": both axes always scale together
+             * "skew": dragging a handle skews (Ctrl/Cmd inverts the mode)
+             * "skewscale": skew and scale combined on one handle
+             */
+            type: "choice",
+            name: 'cursorTransformMode',
+            default: 'freescale',
+            options: ['freescale', 'uniform', 'skew', 'skewscale']
         }];
     }
 

@@ -22,7 +22,9 @@ class GIFExport {
       quality: 10,
       width: width,
       height: height,
-      workerScript: process.env.PUBLIC_URL + "/corelibs/gif/gif.worker.js",
+      // A production build bakes in "." for PUBLIC_URL, which would ask for
+      // "http://host:3000./corelibs/gif/gif.worker.js" and break GIF export.
+      workerScript: (process.env.PUBLIC_URL === '.' ? '' : process.env.PUBLIC_URL) + "/corelibs/gif/gif.worker.js",
     });
 
     gif.on('finished', (gif) => {

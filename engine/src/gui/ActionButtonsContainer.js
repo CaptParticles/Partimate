@@ -36,12 +36,23 @@ Wick.GUIElement.ActionButtonsContainer = class extends Wick.GUIElement {
             clickFn: () => {
                 var project = this.model.project;
                 var timeline = project.activeTimeline;
-                var layer = project.activeLayer;
 
-                if (layer && timeline) {
-                    layer.insertKeyframe(timeline.playheadPosition);
-                    this.projectWasModified();
-                }
+                if (!timeline) return;
+
+                // Insert on every selected layer at the playhead, not just the
+                // active layer. getSelectedTimelineLayers() deduplicates layers,
+                // so a multi-frame selection cannot create duplicate keyframes.
+                var frames = project.insertKeyframesAtPlayhead(timeline.playheadPosition);
+                if (frames.length > 0) this.projectWasModified();
+            }
+        });
+
+        this.convertTweenToKeyframesButton = new Wick.GUIElement.ActionButton(this.model, {
+            tooltip: 'Convert to Keyframes',
+            icon: 'copy_frame_forward',
+            clickFn: () => {
+                var convertedFrames = this.model.project.convertSelectedFramesToKeyframes();
+                if (convertedFrames.length > 0) this.projectWasModified();
             }
         });
 
@@ -124,11 +135,12 @@ Wick.GUIElement.ActionButtonsContainer = class extends Wick.GUIElement {
 
         var tweenButtonIsActive = this.model.project.canCreateTween;
         var deleteButtonIsActive = this.model.project.selection.getSelectedObjects('Timeline').length > 0;
+        var convertTweenButtonIsActive = this.model.project.canConvertSelectedFramesToKeyframes;
         ctx.save();
 
         ctx.save();
 
-        var widthOfActionButtonContainer = 90;
+        var widthOfActionButtonContainer = 120;
         var bump = 10;
         var leftOfContainer = Wick.GUIElement.LAYERS_CONTAINER_WIDTH + bump - widthOfActionButtonContainer;
 
@@ -152,6 +164,13 @@ Wick.GUIElement.ActionButtonsContainer = class extends Wick.GUIElement {
             ctx.globalAlpha = tweenButtonIsActive ? 1.0 : 0.3;
             ctx.translate(60, 20);
                 this.addTweenButton.draw(tweenButtonIsActive);
+            ctx.restore();
+
+            // Convert the selected classic-tween span into editable keyframes.
+            ctx.save();
+            ctx.globalAlpha = convertTweenButtonIsActive ? 1.0 : 0.3;
+            ctx.translate(90, 20);
+                this.convertTweenToKeyframesButton.draw(convertTweenButtonIsActive);
             ctx.restore();
         ctx.restore();
 

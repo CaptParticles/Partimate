@@ -28,15 +28,42 @@
   display: flex;
   box-sizing: border-box;
   align-items: center;
+  // Positioning context for the absolutely-centred project name below.
+  position: relative;
 }
 
+// PARTIMATE 2025: narrow-desktop toolbar fix.
+//
+// The project name must stay optically centred in the toolbar and on one line at
+// every desktop width, while the YouTube! cluster (left) and the new/open/export/
+// save/settings cluster (right) keep their natural size.
+//
+// Centring it as a normal flex item cannot work: the right-hand cluster is much
+// wider than the left one, so any in-flow centring (auto margins, a growing item,
+// even `text-align` inside a grown box) centres the name inside the *leftover space*
+// rather than the bar, and as the window narrows that space collapses and the text
+// wraps. Taking the name out of the flex flow and pinning it to the bar's centre
+// makes its position independent of how wide either cluster is.
 .menu-bar-project-name {
   transition: .4s;
   font-size: 18px;
   font-family: 'Nunito Sans';
   color: $editor-menubar-project-text;
   cursor: pointer;
-  margin: 0 auto;
+  // Centre on the bar itself, independent of the side clusters.
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  // Never break the name onto a second line.
+  white-space: nowrap;
+  text-align: center;
+  line-height: 1.5;
+  // Keep the name clear of both clusters: if the window is too narrow the text is
+  // clipped with an ellipsis instead of sliding underneath a button.
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  pointer-events: auto;
 }
 
 .menu-bar-project-name:hover {
@@ -47,6 +74,8 @@
   height: 100%;
   display: flex;
   flex-direction: row;
+  // Keep the upper-left cluster at its natural width.
+  flex: 0 0 auto;
 }
 
 .menu-bar-project-name-mobile {
@@ -67,8 +96,11 @@
   align-items: center;
   font-size: 16px; //14px;
   font-family: 'Nunito Sans';
-  float: right;
   height: 100%;
+  // Keep the right-hand cluster at its natural width so buttons stay usable, and push
+  // it to the far right (the project name is absolutely centred and takes no flow space).
+  flex: 0 0 auto;
+  margin-left: auto;
 }
 
 .project-settings-preview {
@@ -78,4 +110,14 @@
   display: flex;
   align-items: center;
   cursor: pointer;
+}
+
+// Narrow desktop windows. The bar still has all three clusters side by side; the
+// project name simply gets less room, so trim its typography slightly rather than
+// shrinking the buttons. 800px is the editor's own desktop/mobile switch point
+// (see getRenderSize), so this only ever applies to the desktop toolbar.
+@media (max-width: 950px) {
+  .menu-bar-project-name {
+    font-size: 16px;
+  }
 }

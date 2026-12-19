@@ -4,9 +4,9 @@
   <br>
 </h1> -->
 
-# [Candlestick](https://candlestickers.app/)
+# [Partimate](https://candlestickers.app/)
 
-Candlestick is a fork of Wick Editor, a free and open-source tool for creating games, animations, and everything in-between.
+Partimate is a fork of Candlestick (itself a fork of Wick Editor), a free and open-source tool for creating games, animations, and everything in-between.
 
 <!-- <p align="center"><img width="100%" src=".github/images/editor.svg"></p> -->
 
@@ -61,8 +61,8 @@ You need to navigate to your project file... if you don't know how to navigate t
 
 If you haven't downloaded our repository yet then do that by either downloading the zip, or using `git clone`
 ```
-git clone https://github.com/Candlestickers/Candlestick.git
-cd Candlestick
+git clone https://github.com/Partimate/Partimate.git
+cd Partimate
 ```
 -#(You may also need to download git first using `brew install git`, or [download Git through this online website](https://git-scm.com/install/))
 
@@ -92,7 +92,7 @@ If it worked, you should see something like this in the terminal.
 ```
 Compiled successfully!
 
-You can now view Candlestick in the browser.
+You can now view partimate in the browser.
 
   Local:            http://localhost:3000/
   On Your Network:  http://###.###.#.###:3000/
@@ -104,18 +104,18 @@ If you have any trouble with the process above, you can ask us for help on our [
 
 ## License
 
-Candlestick is under the GNU v3 Public License. See the [LICENSE](LICENSE.md) for more information.
+Partimate is under the GNU v3 Public License. See the [LICENSE](LICENSE.md) for more information. Partimate is a fork of Candlestick, which is itself a fork of the Wick Editor; the original license and attribution notices are preserved.
 
 ## Links
 
-* [Candlestick Announcement (The Wick Editor Forums)](https://url.candlestickers.app/updates)
-* [Candlestick Community Discord](https://url.candlestickers.app/discord)
+* [Partimate Announcement (The Wick Editor Forums)](https://url.candlestickers.app/updates)
+* [Partimate Community Discord](https://url.candlestickers.app/discord)
 
 ## Credits
 
 Wick Editor was created by Luca Damasco and Zach Rispoli. See more credits on the Wick Editor [About Page](https://www.wickeditor.com/#/about/) and [Credits](https://github.com/Wicklets/wick-editor/blob/master/CREDITS.md).
 
-Candlestick was created and is maintained by [Hamzah Alani](https://forum.wickeditor.com/u/hamzah_alani/summary), [Baron](https://forum.wickeditor.com/u/baronawc/summary), and [Jovanny Rodriguez](https://forum.wickeditor.com/u/jovanny/summary).
+Partimate is built on Candlestick, which was created and is maintained by [Hamzah Alani](https://forum.wickeditor.com/u/hamzah_alani/summary), [Baron](https://forum.wickeditor.com/u/baronawc/summary), and [Jovanny Rodriguez](https://forum.wickeditor.com/u/jovanny/summary).
 
 Active contributors:
 - [StickmanRed](https://forum.wickeditor.com/u/stickmanred/summary)

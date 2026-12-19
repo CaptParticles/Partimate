@@ -21,25 +21,34 @@
 
 // Define Color Scheme
 
-// CANDLESTICK 2025
-$wick-cs-yellow: #ffff00;
-$wick-cs-orange: #ff9500; 
-$wick-cs-orange-dark: #976f00;
-$wick-cs-orange-light: #d8c07e;
+// PARTIMATE 2025
+// Brand reds. $partimate-red is the primary brand red (#D71920). The surrounding steps are chosen
+// for contrast on the editor's dark surfaces: `light`/`lighter` are used where the red must be
+// legible as text or a thin indicator on dark UI, `dark`/`darker` where white text sits on red.
+$partimate-red: #D71920;
+$partimate-red-light: #FF4A52;
+$partimate-red-lighter: #FF7A80;
+$partimate-red-dark: #A80F15;
+$partimate-red-darker: #7C0A0F;
+
+$wick-cs-yellow: $partimate-red;         // primary brand accent (formerly the yellow tab/save accent)
+$wick-cs-orange: $partimate-red-light;   // accent that sits on dark surfaces
+$wick-cs-orange-dark: $partimate-red-dark;
+$wick-cs-orange-light: $partimate-red-lighter;
 $wick-cs-black: #000000;
 
 
-$wick-cs-splitter-highlight: #e89556;
+$wick-cs-splitter-highlight: $partimate-red-light;
 $wick-cs-tab-bottom: $wick-cs-yellow;
 
-$wick-cs-pink: #ff00e6; 
+$wick-cs-pink: #ff00e6;
 $wick-cs-pink-light: #ff7ef2; // UNUSED
 $wick-cs-pink-dark: #8d027f;
 $wick-cs-pink-text: #ff22f3; // used for text
 
 // wick tool bar
-$wick-cs-tool-border-hover: #FF7967;
-$wick-cs-tool-border-active: #FF7967;
+$wick-cs-tool-border-hover: $partimate-red-light;
+$wick-cs-tool-border-active: $partimate-red-light;
 
 // wick save button
 $wick-cs-save-button: $wick-cs-yellow;
@@ -70,10 +79,10 @@ $editor-modal-gray-secondary: #525252;
 $editor-modal-text-white: #FFFFFF;
 $editor-modal-text-gray: #E6E6E6;
 $editor-modal-text-dark: #a6a6a6;
-$editor-modal-text-highlight: $wick-cs-orange;
+$editor-modal-text-highlight: $partimate-red-light;
 
-$editor-green-highlight: $wick-cs-orange;
-$editor-green-highlight-dark: $wick-cs-pink-text;
+$editor-green-highlight: $partimate-red-light;
+$editor-green-highlight-dark: $partimate-red-lighter;
 
 $editor-canvas-border: #6A6A6A;
 
@@ -105,9 +114,11 @@ $sleepy-sky-light: #D3F8F4;
 $sleepy-sky-dark: #8DDED6;
 $sleepy-sky-text: black;
 
-$wick-active-blue: #00ADEF;
-$wick-active-blue-dark: #00709c;
-$wick-active-blue-light: #00B9FF;
+// PARTIMATE 2025: the "active / selected" accent was Candlestick blue; it now uses the brand red.
+// The light/dark steps keep their original relative direction so hover/active states stay distinct.
+$wick-active-blue: $partimate-red;
+$wick-active-blue-dark: $partimate-red-dark;
+$wick-active-blue-light: $partimate-red-light;
 $wick-active-blue-text: $editor-primary;
 
 $deep-cereulian: #101DA5;
@@ -196,7 +207,7 @@ $interface-warning-text: #FFFFFF;
 
 $interface-menu-bar-background: black;
 
-$focus-orange: #FF7867;
+$focus-orange: $partimate-red-light;
 
 // support us colors
 $discord-color: #ffffff;

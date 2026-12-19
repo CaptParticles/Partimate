@@ -61,6 +61,7 @@ gulp.task("default", function() {
       'src/History.js',
       'src/ObjectCache.js',
       'src/Transformation.js',
+      'src/Boiling.js',
       'src/ToolSettings.js',
       'src/ObjectCache.js',
       'src/Transformation.js',
@@ -166,7 +167,12 @@ gulp.task("default", function() {
     .pipe(concat('src.js'));
 
   /* Write wickengine.js */
-  return mergeStream(src, libs)
+  // The vendored libraries must come first: they publish globals the engine
+  // references at load time (lib/uuid.js defines uuidv4, which Wick.Base calls in
+  // its constructor, and paper.js provides the Paper scope the view layer needs).
+  // Concatenating the engine sources first left those globals undefined and the
+  // editor failed to start with "ReferenceError: uuidv4 is not defined".
+  return mergeStream(libs, src)
     .pipe(concat('wickengine.js'))
     .pipe(header('/*Wick Engine https://github.com/Wicklets/wick-engine*/\nvar WICK_ENGINE_BUILD_VERSION = "' + buildString + '";\n'))
     .pipe(gulp.dest('dist'))

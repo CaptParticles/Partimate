@@ -263,7 +263,7 @@ class WickInput extends Component {
   }
 
   renderButton = () => {
-    return <WickButton {...this.props}>{this.props.children}</WickButton>
+    return <WickButton {...this.props} buttonProps={this.props.buttonProps}>{this.props.children}</WickButton>
   }
 }
 

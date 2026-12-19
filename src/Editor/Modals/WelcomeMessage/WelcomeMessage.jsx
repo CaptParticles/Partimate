@@ -25,9 +25,7 @@ import ActionButton from 'Editor/Util/ActionButton/ActionButton';
 import './_welcomemessage.scss';
 
 // import nightImage from 'resources/interface-images/blue_night.svg';
-import nightImageShort from 'resources/splash-screens/cool_field3.png'; //'resources/interface-images/blue_night_short.svg';
-
-import coolField from 'resources/splash-screens/cool_field3.png'
+import nightImageShort from 'resources/splash-screens/partimate_welcome.png';
 
 var classNames = require('classnames');
 
@@ -35,11 +33,15 @@ class WelcomeModal extends Component {
     constructor() {
         super();
         this.forumPost = "https://url.candlestickers.app/updates";
+        this.youtubeChannel = "https://www.youtube.com/@battleforavip";
+        // Version displayed on this welcome screen only. This is intentionally independent of
+        // editorVersion (package/app version) so the welcome copy can be bumped without changing
+        // package metadata.
+        this.welcomeVersion = "1.1";
         this.updates = [
-            "Updated MP4 Exporter",
-            // "PDF Import and Export",
-            // "Pasting Images from Clipboard",
-            // "Various Bug/Crash Fixes"
+            "Multi-layer keyframes",
+            "Autoline Boil",
+            "Major Bug Fixes",
         ]
 
         /*let t1 = ["Guy de Bree", "Dimp", "Hyun's Dojo"]
@@ -73,19 +75,31 @@ class WelcomeModal extends Component {
       );
     }*/
 
+    // Shared footer link. Kept in one place so desktop and mobile stay in sync.
+    renderYoutubeLink = () => {
+        return (
+            <span>
+                Check out our <a className="welcome-modal-highlight" target="_blank" rel="noopener noreferrer" href={this.youtubeChannel}>YouTube Channel</a>
+            </span>
+        );
+    }
+
     renderMobileModal = (modalProps) => {
         return (
             <Modal
                 {...modalProps}
                 className="modal-body welcome-modal-mobile-body">
                 <div className="welcome-modal-mobile-image-container">
-                    <img className="welcome-modal-mobile-image" alt="Night sky with mountains, clouds, a moon and stars" src={nightImageShort} />
+                    <div className="partimate-welcome-art partimate-welcome-art--cover">
+                        <img className="welcome-modal-mobile-image" alt="Partimate ghost mascot on a red background" src={nightImageShort} />
+                    </div>
                 </div>
                 <div className="welcome-modal-mobile-content">
-                    <div className="welcome-modal-title small-modal">Candlestick</div>
-                    <div className="welcome-modal-version small-modal"><a className="welcome-modal-highlight" target="_blank" rel="noopener noreferrer" href={this.forumPost}>Version {this.props.editorVersion}</a></div>
+                    <div className="welcome-modal-title small-modal">Partimate</div>
+                    <div className="welcome-modal-subtitle small-modal">Partimate 1.1 has:</div>
                     {this.renderUpdates("small-modal")}
                     {/* {this.renderPatreonSupporters()} */}
+                    <div className="welcome-modal-youtube-link small-modal">{this.renderYoutubeLink()}</div>
                 </div>
                 <div id="welcome-modal-mobile-accept">
                     <ActionButton
@@ -107,17 +121,16 @@ class WelcomeModal extends Component {
 
                 <div id="welcome-modal-interior-content">
                     <div id="welcome-image-container" className="welcome-modal-main-container">
-                        <img id="welcome-image" alt="Night sky with mountains, clouds, a moon and stars" src={coolField} />
+                        <div className="partimate-welcome-art" />
                     </div>
                     <div id="welcome-message-container" className="modal-main-container">
-                        <div id="welcome-modal-title" className="welcome-modal-item">Welcome To Candlestick!</div>
-                        <div id="welcome-modal-version" className="welcome-modal-item"><a className="welcome-modal-highlight" target="_blank" rel="noopener noreferrer" href={this.forumPost}>Version {this.props.editorVersion}</a></div>
-                        <div id="welcome-modal-subtitle" className="welcome-modal-item">Candlestick {this.props.editorVersion} includes:</div>
+                        <div id="welcome-modal-title" className="welcome-modal-item">Welcome To Partimate!</div>
+                        <div id="welcome-modal-subtitle" className="welcome-modal-item">Partimate 1.1 has:</div>
                         <div id="welcome-modal-message" className="welcome-modal-item">
                             {this.renderUpdates()}
                             {/* {this.renderPatreonSupporters("desktop-modal")} */}
                         </div>
-                        <div id="welcome-modal-forum-link" className="welcome-modal-item">Please report all bugs on our <a className="welcome-modal-highlight" target="_blank" rel="noopener noreferrer" href="https://url.candlestickers.app/discord">Discord!</a></div>
+                        <div id="welcome-modal-forum-link" className="welcome-modal-item">{this.renderYoutubeLink()}</div>
                         <div id="welcome-modal-footer">
                             <div id="welcome-modal-accept">
                                 <ActionButton

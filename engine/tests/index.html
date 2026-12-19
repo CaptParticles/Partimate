@@ -32,8 +32,11 @@
 <script src="test.Wick.Base.js"></script>
 <script src="test.Wick.Tickable.js"></script>
 <script src="test.Wick.Path.js"></script>
+<script src="test.Wick.Boiling.js"></script>
 <script src="test.Wick.Frame.js"></script>
 <script src="test.Wick.Layer.js"></script>
+<script src="test.Wick.Layer.insertKeyframe.js"></script>
+<script src="test.Wick.MultiLayerKeyframeTween.js"></script>
 <script src="test.Wick.Clip.js"></script>
 <script src="test.Wick.GraphicSymbol.js"></script>
 <script src="test.Wick.Button.js"></script>
@@ -106,8 +109,12 @@
       window.onmousedown = () => {};
       document.getElementById('interact-message').style.display = 'none';
       window.expect = chai.expect;
+      window.__MOCHAF = [];
       mocha.checkLeaks();
-      mocha.run();
+      var myRunner = mocha.run();
+      myRunner.on('fail', (test, err) => {
+        window.__MOCHAF.push(test.fullTitle() + ' :: ' + String(err && err.message).slice(0, 200));
+      });
     }
     // if you get tired of clicking, uncomment this line:
     window.onmousedown();

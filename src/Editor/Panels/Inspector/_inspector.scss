@@ -76,6 +76,15 @@ $inspector-transition-duration: 0.2s;
   height: 20px;
 }
 
+// Explains what "Boil!" will process when the selection is a range of timeline frames.
+.inspector-multi-frame-boil-hint {
+  font-size: 11px;
+  line-height: 14px;
+  text-align: center;
+  opacity: 0.75;
+  padding-top: 2px;
+}
+
 .inspector-action-row {
   display: flex;
   align-items: center;

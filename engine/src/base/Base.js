@@ -113,6 +113,10 @@ Wick.Base = class {
     deserialize(data) {
         this._deserialize(data);
         this._cacheSerializeData(data);
+
+        // The object now shows the geometry that was saved for it. A path that was boiled is loaded
+        // with the drawing its boil started from, so the view remembers it (see Wick.Path.onLoaded).
+        if (typeof this.onLoaded === 'function') this.onLoaded();
     }
 
     /* The internal serialize method that actually creates the data. Every class that inherits from Base must have one of these. */

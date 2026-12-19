@@ -14,7 +14,11 @@ class AudioExport {
         return new Promise (resolve => {
             project.generateAudioTrack(audioArgs, audioBuffer => {
                 if(!audioBuffer) {
-                    resolve();
+                    // Nothing to mix (for example, a project with no sounds).
+                    // Resolve with no audio so callers can skip the download;
+                    // resolving with undefined used to produce a 9 byte file
+                    // containing the literal text "undefined".
+                    resolve(null);
                 } else {
                     var wavBuffer = toWav(audioBuffer);
                     resolve(new Uint8Array(wavBuffer));

@@ -1,7 +1,7 @@
 {
-  "name": "candlestick",
-  "version": "1.0.3",
-  "author": "Candlestickers",
+  "name": "partimate",
+  "version": "1.1",
+  "author": "Partimate",
   "private": true,
   "homepage": "./",
   "repository": {
@@ -45,6 +45,7 @@
     "tinycolor2": "^1.6.0"
   },
   "scripts": {
+    "postinstall": "node scripts/patch-cra-cjs-loader.js",
     "tauri": "tauri",
     "macapp": "tauri build --target universal-apple-darwin --verbose",
     "winapp": "tauri build --target x86_64-pc-windows-gnu",
@@ -52,10 +53,11 @@
     "build-winapp": "tauri build --target x86_64-pc-windows-gnu",
     "copy-pdf-worker": "shx cp node_modules/pdfjs-dist/build/pdf.worker.min.mjs public/pdf.worker.min.mjs",
     "copy-ffmpeg-core": "shx mkdir -p public/corelibs/ffmpeg && shx cp node_modules/@ffmpeg/core/dist/umd/ffmpeg-core.js public/corelibs/ffmpeg/ffmpeg-core.js && shx cp node_modules/@ffmpeg/core/dist/esm/ffmpeg-core.wasm public/corelibs/ffmpeg/ffmpeg-core.wasm && shx cp node_modules/@ffmpeg/ffmpeg/dist/umd/ffmpeg.js public/corelibs/ffmpeg/ffmpeg.umd.js && shx cp node_modules/@ffmpeg/ffmpeg/dist/umd/814.ffmpeg.js public/corelibs/ffmpeg/814.ffmpeg.js",
+    "copy-ace-workers": "shx mkdir -p public/corelibs/ace && shx cp node_modules/ace-builds/src-noconflict/worker-javascript.js public/corelibs/ace/worker-javascript.js && shx cp node_modules/ace-builds/src-noconflict/worker-json.js public/corelibs/ace/worker-json.js",
     "eject": "react-scripts eject",
-    "start": "npm run copy-pdf-worker && npm run copy-ffmpeg-core && react-scripts start",
-    "build": "npm run copy-pdf-worker && npm run copy-ffmpeg-core && react-scripts build && echo 'candlestickers.app' > ./build/CNAME",
-    "build:nocname": "npm run copy-pdf-worker && npm run copy-ffmpeg-core && react-scripts build",
+    "start": "npm run copy-pdf-worker && npm run copy-ffmpeg-core && npm run copy-ace-workers && react-scripts start",
+    "build": "npm run copy-pdf-worker && npm run copy-ffmpeg-core && npm run copy-ace-workers && react-scripts build && echo 'candlestickers.app' > ./build/CNAME",
+    "build:nocname": "npm run copy-pdf-worker && npm run copy-ffmpeg-core && npm run copy-ace-workers && react-scripts build",
     "build-engine": "cd engine && shx mkdir -p dist && gulp && shx cp -r dist/. ../public/corelibs/wick-engine/",
     "build-engine-windows": "cd engine && shx mkdir -p dist && gulp && shx cp -r dist/. ../public/corelibs/wick-engine/",
     "test": "react-scripts test",

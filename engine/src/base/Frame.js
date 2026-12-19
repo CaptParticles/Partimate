@@ -464,34 +464,360 @@ Wick.Frame = class extends Wick.Tickable {
      * Automatically creates a tween at the current playhead position. Converts all objects into one clip if needed.
      */
     createTween() {
-        // Don't make a tween if one already exits
-        var playheadPosition = this.getRelativePlayheadPosition();
+        // Classic tweens always begin at the first frame of the span.
+        var playheadPosition = 1;
         if (this.getTweenAtPosition(playheadPosition)) {
             return;
         }
 
-        // If more than one object exists on the frame, or if there is only one path, create a clip from those objects
-        var clips = this.clips;
-        var paths = this.paths;
-        if ((clips.length === 0 && paths.length === 1) || (clips.length + paths.length) > 1) {
-            var allDrawables = paths.concat(clips);
-            var center = this.project.selection.view._getObjectsBounds(allDrawables).center;
-            var clip = new Wick.Clip({
-                transformation: new Wick.Transformation({
-                    x: center.x,
-                    y: center.y,
-                }),
-            });
-            this.addClip(clip);
-            clip.addObjects(allDrawables);
-        }
+        var getDrawableBounds = function(frame) {
+            if (!frame.drawable.length) return null;
+            return frame.project.selection.view._getObjectsBounds(frame.drawable);
+        };
 
-        // Create the tween (if there's not already a tween at the current playhead position)
-        var clip = this.clips[0];
+        // Raw Wick paths store scale/rotation/skew in their geometry. Sample their
+        // anchors before wrapping either keyframe in a Clip so those transforms can
+        // be reconstructed as a classic-tween endpoint when the geometry is affine.
+        var getRawPathPoints = function(frame) {
+            return frame.paths.filter(path => !path.isPlaceholder).map(path => {
+                var points = [];
+                var visitItem = function(item) {
+                    if (!item) return;
+                    if (item.segments && item.segments.length) {
+                        item.segments.forEach(segment => {
+                            var point = item.localToGlobal(segment.point);
+                            points.push({ x: point.x, y: point.y });
+                        });
+                    } else if (item.children) {
+                        item.children.forEach(visitItem);
+                    }
+                };
+                visitItem(path.view.item);
+                return points;
+            });
+        };
+
+        var inferAffineTweenTransformation = function(sourcePaths, targetPaths, center, bounds) {
+            if (!sourcePaths.length || sourcePaths.length !== targetPaths.length) return null;
+
+            var pairs = [];
+            for (var pathIndex = 0; pathIndex < sourcePaths.length; pathIndex++) {
+                var sourcePoints = sourcePaths[pathIndex];
+                var targetPoints = targetPaths[pathIndex];
+                if (!sourcePoints.length || sourcePoints.length !== targetPoints.length) return null;
+                for (var pointIndex = 0; pointIndex < sourcePoints.length; pointIndex++) {
+                    pairs.push({ source: sourcePoints[pointIndex], target: targetPoints[pointIndex] });
+                }
+            }
+            if (pairs.length < 3) return null;
+
+            // Find three non-collinear source anchors for an affine fit.
+            var p0 = pairs[0].source;
+            var p1Index = -1;
+            var farthestDistance = 0;
+            for (var i = 1; i < pairs.length; i++) {
+                var dx = pairs[i].source.x - p0.x;
+                var dy = pairs[i].source.y - p0.y;
+                var distance = dx * dx + dy * dy;
+                if (distance > farthestDistance) {
+                    farthestDistance = distance;
+                    p1Index = i;
+                }
+            }
+            if (p1Index < 0) return null;
+
+            var p1 = pairs[p1Index].source;
+            var dx1 = p1.x - p0.x;
+            var dy1 = p1.y - p0.y;
+            var p2Index = -1;
+            var largestCross = 0;
+            for (var j = 1; j < pairs.length; j++) {
+                if (j === p1Index) continue;
+                var dx2Candidate = pairs[j].source.x - p0.x;
+                var dy2Candidate = pairs[j].source.y - p0.y;
+                var cross = Math.abs(dx1 * dy2Candidate - dx2Candidate * dy1);
+                if (cross > largestCross) {
+                    largestCross = cross;
+                    p2Index = j;
+                }
+            }
+            if (p2Index < 0 || largestCross < 1e-7) return null;
+
+            var p2 = pairs[p2Index].source;
+            var q0 = pairs[0].target;
+            var q1 = pairs[p1Index].target;
+            var q2 = pairs[p2Index].target;
+            var dx2 = p2.x - p0.x;
+            var dy2 = p2.y - p0.y;
+            var determinant = dx1 * dy2 - dx2 * dy1;
+            if (Math.abs(determinant) < 1e-9) return null;
+
+            var qdx1 = q1.x - q0.x;
+            var qdx2 = q2.x - q0.x;
+            var qdy1 = q1.y - q0.y;
+            var qdy2 = q2.y - q0.y;
+            var a = (qdx1 * dy2 - qdx2 * dy1) / determinant;
+            var c = (dx1 * qdx2 - dx2 * qdx1) / determinant;
+            var b = (qdy1 * dy2 - qdy2 * dy1) / determinant;
+            var d = (dx1 * qdy2 - dx2 * qdy1) / determinant;
+            var tx = q0.x - a * p0.x - c * p0.y;
+            var ty = q0.y - b * p0.x - d * p0.y;
+
+            // Reject the fit if the destination was redrawn rather than uniformly
+            // transformed. This keeps unrelated poses from becoming a bogus shear.
+            var squaredError = 0;
+            pairs.forEach(pair => {
+                var predictedX = a * pair.source.x + c * pair.source.y + tx;
+                var predictedY = b * pair.source.x + d * pair.source.y + ty;
+                var errorX = predictedX - pair.target.x;
+                var errorY = predictedY - pair.target.y;
+                squaredError += errorX * errorX + errorY * errorY;
+            });
+            var rmsError = Math.sqrt(squaredError / pairs.length);
+            var diagonal = bounds ? Math.sqrt(bounds.width * bounds.width + bounds.height * bounds.height) : 0;
+            if (rmsError > Math.max(0.75, diagonal * 0.025)) return null;
+
+            // Decompose the fitted affine matrix into scale, rotation, and horizontal
+            // skew. Paper.js applies skew after scale/rotation in View.Clip.
+            var scaleX = Math.sqrt(a * a + b * b);
+            var linearDeterminant = a * d - b * c;
+            if (!Number.isFinite(scaleX) || scaleX < 1e-7 || Math.abs(linearDeterminant) < 1e-9) return null;
+            var scaleY = linearDeterminant / scaleX;
+            var rotation = Math.atan2(b, a) * 180 / Math.PI;
+            var skewX = Math.atan((a * c + b * d) / (scaleX * scaleX)) * 180 / Math.PI;
+
+            return new Wick.Transformation({
+                x: a * center.x + c * center.y + tx,
+                y: b * center.x + d * center.y + ty,
+                scaleX: scaleX,
+                scaleY: scaleY,
+                rotation: rotation,
+                skewX: skewX,
+                skewY: 0,
+                opacity: 1,
+            });
+        };
+
+        var startBounds = getDrawableBounds(this);
+        var startPathPoints = getRawPathPoints(this);
+        var startWasRawPathGeometry = this.clips.length === 0 && this.paths.length > 0;
+        var startCenter = startBounds ? startBounds.center : { x: 0, y: 0 };
+
+        // Make a frame tweenable by wrapping multiple drawables, or a single
+        // path, inside one clip.
+        var ensureTweenClip = function(frame) {
+            var clips = frame.clips;
+            var paths = frame.paths;
+
+            if ((clips.length === 0 && paths.length === 1) ||
+                (clips.length + paths.length) > 1) {
+                var allDrawables = paths.concat(clips);
+                var center = frame.project.selection.view._getObjectsBounds(allDrawables).center;
+                var clip = new Wick.Clip({
+                    transformation: new Wick.Transformation({
+                        x: center.x,
+                        y: center.y,
+                    }),
+                });
+                frame.addClip(clip);
+                clip.addObjects(allDrawables);
+            }
+
+            return frame.clips[0] || null;
+        };
+
+        var clip = ensureTweenClip(this);
+        var startTransformation = clip
+            ? clip.transformation.copy()
+            : new Wick.Transformation();
+
+        // Create the starting tween at relative position 1.
         this.addTween(new Wick.Tween({
             playheadPosition: playheadPosition,
-            transformation: clip ? clip.transformation.copy() : new Wick.Transformation(),
+            transformation: startTransformation,
         }));
+
+        // Find the keyframe immediately after this frame span.
+        // Keep that keyframe intact: it is the destination pose.
+        var nextFrame = this.parentLayer.frames.find(function(frame) {
+            return frame.start === this.end + 1 &&
+                   frame.length === 1 &&
+                   frame.contentful;
+        }, this);
+
+        if (nextFrame) {
+            // Snapshot target geometry before ensureTweenClip wraps paths in a Clip.
+            var destinationBounds = getDrawableBounds(nextFrame);
+            var destinationPathPoints = getRawPathPoints(nextFrame);
+            var destinationWasRawPathGeometry = nextFrame.clips.length === 0 && nextFrame.paths.length > 0;
+            var affineTransformation = null;
+
+            if (startWasRawPathGeometry && destinationWasRawPathGeometry) {
+                affineTransformation = inferAffineTweenTransformation(
+                    startPathPoints,
+                    destinationPathPoints,
+                    startCenter,
+                    startBounds
+                );
+            }
+
+            var nextClip = ensureTweenClip(nextFrame);
+
+            if (nextClip) {
+                var endTransformation = nextClip.transformation.copy();
+
+                if (affineTransformation) {
+                    // This preserves position, squash/stretch, rotation, and skew
+                    // that Wick had baked into the destination path geometry.
+                    endTransformation = affineTransformation;
+                } else if (destinationWasRawPathGeometry && startBounds && destinationBounds) {
+                    // Fallback for images/text/redrawn paths that cannot be point-matched.
+                    // Infer squash/stretch from the frame bounds.
+                    if (startBounds.width > 0 && destinationBounds.width > 0) {
+                        endTransformation.scaleX = startTransformation.scaleX * destinationBounds.width / startBounds.width;
+                    }
+                    if (startBounds.height > 0 && destinationBounds.height > 0) {
+                        endTransformation.scaleY = startTransformation.scaleY * destinationBounds.height / startBounds.height;
+                    }
+                }
+
+                this.addTween(new Wick.Tween({
+                    playheadPosition: this.length,
+                    transformation: endTransformation,
+                }));
+            }
+        }
+    }
+
+    /**
+     * Convert this frame's classic tween into independent keyframes.
+     *
+     * Every timeline position between the first and last tween anchor becomes its
+     * own frame holding the pose the tween used to render at that position, so the
+     * animation looks and times exactly the same but is now made of editable
+     * keyframes. Holds before the first anchor and after the last anchor are kept.
+     * @returns {Wick.Frame[]} the frames that replaced this frame.
+     */
+    convertTweenToKeyframes() {
+        if (!this.parentLayer) return [];
+
+        var sourceFrame = this;
+        var layer = this.parentLayer;
+        var originalStart = this.start;
+        var originalEnd = this.end;
+
+        var sourceTweens = this.tweens.slice().sort(function (tweenA, tweenB) {
+            return tweenA.playheadPosition - tweenB.playheadPosition;
+        });
+
+        if (sourceTweens.length === 0 || originalEnd < originalStart) return [];
+
+        var firstTween = sourceTweens[0];
+        var lastTween = sourceTweens[sourceTweens.length - 1];
+
+        // Tween playhead positions are 1-based relative to the frame's first position.
+        var tweenStart = originalStart + firstTween.playheadPosition - 1;
+        var tweenEnd = originalStart + lastTween.playheadPosition - 1;
+
+        // Sample the same interpolation getActiveTween() uses at render time,
+        // but without depending on the live playhead position.
+        var sampleTween = function (relativePosition) {
+            var exactTween = sourceTweens.find(function (tween) {
+                return tween.playheadPosition === relativePosition;
+            });
+
+            if (exactTween) return exactTween;
+
+            var tweenBefore = null;
+            var tweenAfter = null;
+
+            sourceTweens.forEach(function (tween) {
+                if (tween.playheadPosition < relativePosition) tweenBefore = tween;
+                if (!tweenAfter && tween.playheadPosition > relativePosition) tweenAfter = tween;
+            });
+
+            if (tweenBefore && tweenAfter) {
+                return Wick.Tween.interpolate(tweenBefore, tweenAfter, relativePosition);
+            }
+
+            return tweenAfter || tweenBefore;
+        };
+
+        var createdFrames = [];
+        var isFirstFrame = true;
+
+        var createBakedFrame = function (start, end, relativePosition) {
+            var keyframe = sourceFrame.copy();
+            keyframe.start = start;
+            keyframe.end = end;
+
+            // The copy owns independent copies of every child, so dropping its tween
+            // children does not affect the source frame or the other baked frames.
+            keyframe.removeAllTweens();
+
+            var pose = sampleTween(relativePosition);
+
+            if (pose) {
+                keyframe.clips.forEach(function (clip) {
+                    // Set the stored transform directly. The public setter also
+                    // rewrites the tween at the current playhead, but this keyframe
+                    // is detached and its tweens have been removed.
+                    clip._transformation = pose.transformation.copy();
+                });
+            }
+
+            // A label, sound, or script should not be duplicated onto every baked
+            // frame: keep them on the frame that still starts the span.
+            if (!isFirstFrame) {
+                keyframe.identifier = null;
+                keyframe.removeSound();
+                keyframe.scripts.slice().forEach(function (script) {
+                    keyframe.removeScript(script.name);
+                });
+                keyframe.addScript('default', '');
+            }
+
+            isFirstFrame = false;
+            createdFrames.push(keyframe);
+
+            return keyframe;
+        };
+
+        // Preserve the original pre-tween hold, if there is one.
+        if (tweenStart > originalStart) {
+            createBakedFrame(originalStart, tweenStart - 1, firstTween.playheadPosition);
+        }
+
+        // Bake each frame between the first and last tween anchor, inclusive.
+        for (var timelinePosition = tweenStart; timelinePosition <= tweenEnd; timelinePosition++) {
+            var relativePosition = timelinePosition - originalStart + 1;
+            createBakedFrame(timelinePosition, timelinePosition, relativePosition);
+        }
+
+        // Preserve the post-tween hold, if there is one, at the ending pose.
+        if (tweenEnd < originalEnd) {
+            createBakedFrame(tweenEnd + 1, originalEnd, lastTween.playheadPosition);
+        }
+
+        // The tween has been baked into the copies, so the original frame no longer
+        // needs it. Remove the tween before detaching the source frame, since
+        // Tween.remove() relies on its parent frame.
+        sourceFrame.removeAllTweens();
+
+        // The generated ranges exactly cover the old frame. Avoid addFrame(),
+        // overlap resolution, and gap filling because they could modify frames
+        // outside the converted span.
+        layer.removeChild(sourceFrame);
+
+        createdFrames.forEach(function (frame) {
+            layer.addChild(frame);
+        });
+
+        layer._children.sort(function (frameA, frameB) {
+            return frameA.start - frameB.start;
+        });
+
+        return createdFrames;
     }
 
     /**

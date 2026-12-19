@@ -28,21 +28,16 @@ class MenuBar extends Component {
   renderDesktop = () => {
     return(
       <div className="docked-pane menu-bar" aria-label="Menu Bar">
+        {/* Upper-left cluster. The editor-information button that used to live here was removed;
+            the YouTube button now occupies that leading position. */}
         <div className="menu-bar-info-container">
-          <MenuBarIconButton
-            id="tool-information-button"
-            tooltip="Editor Information"
-            action={() => this.props.openModal('EditorInfo')}
-            icon="mascotmark"
-            />
-
-          {<MenuBarSupportButton
-            icon="redheart"
-            text="Discord! "
+          <MenuBarSupportButton
+            icon="youtube"
+            text="YouTube!"
             id="support-us-button"
-            action={() => window.open("https://discord.gg/5esxxWxd7Z")}
-            /> }
-          </div>
+            action={() => window.open("https://www.youtube.com/@battleforavip", "_blank", "noopener,noreferrer")}
+            />
+        </div>
 
         <div className="menu-bar-project-name" role="button" onClick={() => this.props.openModal("SimpleProjectSettings")}>
           {this.props.projectName}
@@ -89,9 +84,9 @@ class MenuBar extends Component {
         <MenuBarIconButton icon="hamburger" action={() => this.props.openModal('MobileMenuModal')}/>
 
         <MenuBarSupportButton
-          icon="redheart"
+          icon="youtube"
           id="support-us-button"
-          action={() => window.open("https://discord.gg/5esxxWxd7Z")}
+          action={() => window.open("https://www.youtube.com/@battleforavip", "_blank", "noopener,noreferrer")}
         />
         
         <div role="button" onClick={() => this.props.openModal("SimpleProjectSettings")} className="menu-bar-project-name-mobile">

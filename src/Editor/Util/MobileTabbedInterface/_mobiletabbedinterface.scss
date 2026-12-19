@@ -53,23 +53,25 @@ $header-height: 42px;
 .mobile-tabbed-interface-main-tab.selected {
     min-height: $header-height;
     transition: .4s;
-    border-top: 4px solid $wick-green; 
+    border-top: 4px solid $partimate-red; 
 }
 
+// Each mobile tab keeps its own accent, now from the Partimate red family so the tabs
+// stay distinguishable from one another while matching the brand.
 .mobile-tabbed-interface-main-tab.selected.mobile-timeline-tab {
-    border-top: 4px solid $timeline-red; 
+    border-top: 4px solid $partimate-red-light; 
 }
 
 .mobile-tabbed-interface-main-tab.selected.mobile-inspector-tab {
-    border-top: 4px solid $inspector-teal; 
+    border-top: 4px solid $partimate-red-lighter; 
 }
 
 .mobile-tabbed-interface-main-tab.selected.mobile-code-tab {
-    border-top: 4px solid $code-pink; 
+    border-top: 4px solid $partimate-red-dark; 
 }
 
 .mobile-tabbed-interface-main-tab.selected.mobile-asset-tab {
-    border-top: 4px solid $asset-green; 
+    border-top: 4px solid $partimate-red-darker; 
 }
 
 .mobile-tabbed-interface-icon {

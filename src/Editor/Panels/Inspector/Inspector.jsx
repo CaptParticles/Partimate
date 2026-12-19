@@ -31,6 +31,7 @@ import InspectorDualNumericInput from './InspectorRow/InspectorRowTypes/Inspecto
 import InspectorSelector from './InspectorRow/InspectorRowTypes/InspectorSelector';
 import InspectorColorNumericInput from './InspectorRow/InspectorRowTypes/InspectorColorNumericInput';
 import InspectorActionButton from './InspectorActionButton/InspectorActionButton';
+import ActionButton from 'Editor/Util/ActionButton/ActionButton';
 import InspectorImagePreview from './InspectorPreview/InspectorPreviewTypes/InspectorImagePreview';
 import InspectorSoundPreview from './InspectorPreview/InspectorPreviewTypes/InspectorSoundPreview';
 import InspectorScriptWindow from './InspectorScriptWindow/InspectorScriptWindow';
@@ -719,6 +720,103 @@ class Inspector extends Component {
     );
   }
 
+  /* ------------------------------------------------------------------------- */
+  /* Line Boil                                                                 */
+  /* ------------------------------------------------------------------------- */
+
+  /**
+   * Can the Line Boil be used on the current selection?
+   *
+   * A Wick.Path selection is only "path" or "multipath" when it has vector geometry. A timeline
+   * selection ("frame" / "multiframe") is also supported: boiling it processes the drawings on
+   * those frames, which is what produces the frame by frame animated line boil.
+   * @returns {boolean} True if the Line Boil section should be displayed.
+   */
+  selectionHasLineBoil = () => {
+    let selectionType = this.props.getSelectionType();
+    return selectionType === 'path' || selectionType === 'multipath' ||
+           selectionType === 'frame' || selectionType === 'multiframe';
+  }
+
+  /**
+   * True when the Line Boil is being driven by a timeline frame selection rather than a canvas
+   * selection, i.e. when the boil will process the drawings on the selected frames.
+   * @returns {boolean}
+   */
+  isLineBoilFromTimeline = () => {
+    let selectionType = this.props.getSelectionType();
+    return selectionType === 'frame' || selectionType === 'multiframe';
+  }
+
+  /**
+   * How many drawings the "Boil!" button will process for the current selection.
+   * Used to show the user that a frame selection boils every drawing on those frames.
+   * @returns {number}
+   */
+  lineBoilTargetCount = () => {
+    if (!this.props.project) return 0;
+    try {
+      let targets = this.props.project.selection.boilablePaths();
+      return targets ? targets.length : 0;
+    } catch (e) {
+      return 0;
+    }
+  }
+
+  /**
+   * Renders the Line Boil section: the boil settings and the button that applies them.
+   * The settings never change any geometry by themselves; the boil is applied when "Boil!" is
+   * pressed, always calculated from the original (unboiled) geometry of each selected drawing.
+   */
+  renderLineBoil = () => {
+    let settings = this.getSelectionAttribute('boilSettings') || {};
+    let amount = settings.amount !== undefined ? settings.amount : this.getSelectionAttribute('boilAmount');
+    let smoothing = settings.smoothing !== undefined ? settings.smoothing : this.getSelectionAttribute('boilSmoothing');
+
+    return (
+      <div className="inspector-content" aria-label="Line Boil">
+        <div className="inspector-item">
+          <InspectorNumericSlider
+            tooltip="Amount"
+            val={amount}
+            onChange={(val) => this.setSelectionAttribute('boilAmount', val)}
+            divider={false}
+            inputProps={{min: 0, max: 10, step: 0.1}}
+            id="inspector-boil-amount" />
+        </div>
+        <div className="inspector-item">
+          <InspectorNumericSlider
+            tooltip="Smoothing"
+            val={smoothing}
+            onChange={(val) => this.setSelectionAttribute('boilSmoothing', val)}
+            divider={false}
+            inputProps={{min: 0, max: 100, step: 1}}
+            id="inspector-boil-smoothing" />
+        </div>
+        <div className="inspector-item">
+          <div className="inspector-button">
+            <ActionButton
+              color="dark-red"
+              id="inspector-button-boil"
+              className="inspector-boil-button"
+              text="Boil!"
+              buttonProps={{"aria-label": "Boil!", "id": "inspector-button-boil", "title": "Boil!"}}
+              action={this.boilSelection} />
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  /**
+   * Applies the Line Boil to the selection: one undoable action, one boil calculated from the
+   * original geometry of each selected drawing.
+   */
+  boilSelection = () => {
+    this.props.boilSelection('Line Boil: Boil!');
+  }
+
+
   // Selection contents and properties
 
   /**
@@ -726,11 +824,14 @@ class Inspector extends Component {
    */
   renderFrame = () => {
     return (
+      <div>
         <div className="inspector-content">
           {this.renderIdentifier()}
           {this.renderFrameLength()}
           {this.renderSoundContent()}
         </div>
+        {this.selectionHasLineBoil() && this.renderLineBoil()}
+      </div>
     );
   }
 
@@ -748,9 +849,31 @@ class Inspector extends Component {
 
   /**
    * Renders the inspector view for all properties of a multi-frame selection.
+   *
+   * Selecting a range of frames is the normal way to boil an animation: the Line Boil section
+   * processes the drawings on every selected frame, giving each one its own variation.
    */
   renderMultiFrame = () => {
-    return ( <div className="inspector-content" /> );
+    let targetCount = this.lineBoilTargetCount();
+    return (
+      <div>
+        <div className="inspector-content">
+          {targetCount > 0 && (
+            <div className="inspector-item">
+              <label className="inspector-row-identifier">
+                Line Boil
+              </label>
+              <div className="inspector-multi-frame-boil-hint">
+                {targetCount === 1
+                  ? 'Boil! processes the drawing on 1 selected frame.'
+                  : 'Boil! processes the drawings on ' + targetCount + ' selected frames.'}
+              </div>
+            </div>
+          )}
+        </div>
+        {this.selectionHasLineBoil() && this.renderLineBoil()}
+      </div>
+    );
   }
 
   /**
@@ -852,7 +975,12 @@ class Inspector extends Component {
    * Renders the inspector view for all properties of a path selection.
    */
   renderPath = () => {
-    return ( this.renderPathContent() );
+    return (
+      <div>
+        {this.renderPathContent()}
+        {this.selectionHasLineBoil() && this.renderLineBoil()}
+      </div>
+    );
   }
 
   /**
@@ -896,10 +1024,13 @@ class Inspector extends Component {
    */
   renderMultiPath = () => {
     return (
-      <div className="inspector-content">
-        {this.renderSelectionTransformProperties()}
-        {this.renderSelectionColor()}
-        {this.getSelectionAttribute('fontFamily') && this.renderFontContent()}
+      <div>
+        <div className="inspector-content">
+          {this.renderSelectionTransformProperties()}
+          {this.renderSelectionColor()}
+          {this.getSelectionAttribute('fontFamily') && this.renderFontContent()}
+        </div>
+        {this.selectionHasLineBoil() && this.renderLineBoil()}
       </div>
     );
   }

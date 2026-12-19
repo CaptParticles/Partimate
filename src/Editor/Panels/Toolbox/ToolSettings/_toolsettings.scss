@@ -18,9 +18,34 @@ $setting-height: 70px;
   align-items: center;
 }
 
-.brush-modes-widget {
+.brush-modes-widget,
+.cursor-transform-modes-widget {
   height: 35px;
   display: flex;
   align-items: center;
   margin: 1px;
+}
+
+// The transform modes popover is the brush modes popover with different icons:
+// upstream (StickmanRed wick-editor, commit 850891fb) styles it with no new CSS at
+// all, reusing `.more-canvas-actions-popover` and the generic `.actions-container`.
+//
+// Upstream's `.actions-container` is a flex row, so its four cells sit side by side
+// on their own. This repo's `.actions-container` is a grid capped at
+// `max-width: 140px` with a 5px gap, which cannot fit four 35px cells and pushes
+// the fourth mode onto a second row. Restore the upstream row layout for this
+// popover only rather than changing the shared grid used elsewhere.
+//
+// `_canvasactions.scss` is imported after this file (Toolbox.jsx imports
+// ToolSettings before CanvasActions), so the extra `.cursor-transform-modes-widget`
+// qualifier keeps these declarations winning regardless of stylesheet order.
+.cursor-transform-modes-widget .actions-container {
+  display: flex;
+  flex-direction: row;
+  flex-wrap: nowrap;
+  grid-template-columns: none;
+  grid-gap: 0;
+  max-width: none;
+  width: auto;
+  justify-items: initial;
 }

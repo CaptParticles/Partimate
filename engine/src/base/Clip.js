@@ -54,6 +54,7 @@ Wick.Clip = class extends Wick.Tickable {
         this._isGraphic = false; // Graphic symbol mode: internal timeline is driven by the parent timeline (with subframe sampling).
 
         this._transformation = args.transformation || new Wick.Transformation();
+        this._pivot = args.pivot || [0, 0];
 
         this.cursor = 'default';
 
@@ -81,6 +82,7 @@ Wick.Clip = class extends Wick.Tickable {
         data.assetSourceUUID = this._assetSourceUUID;
         data.isSynced = this._isSynced;
         data.isGraphic = this._isGraphic;
+        data.pivot = this._pivot;
 
         return data;
     }
@@ -95,6 +97,7 @@ Wick.Clip = class extends Wick.Tickable {
         this._assetSourceUUID = data.assetSourceUUID;
         this._isSynced = data.isSynced;
         this._isGraphic = data.isGraphic === true; // Old projects have no isGraphic: default to off.
+        this.pivot = data.pivot || [0, 0];
 
         this._playedOnce = false;
 
@@ -670,6 +673,26 @@ Wick.Clip = class extends Wick.Tickable {
             if (tween) {
                 tween.transformation = this._transformation.copy();
             }
+        }
+    }
+
+    /**
+    /**
+     * The local registration point / pivot of this Clip.
+     * Restored from the original Partimate transform widget support.
+     * @type {number[]}
+     */
+    get pivot() {
+        return this._pivot || [0, 0];
+    }
+
+    set pivot(pivot) {
+        if (Array.isArray(pivot)) {
+            this._pivot = [Number(pivot[0]) || 0, Number(pivot[1]) || 0];
+        } else if (pivot && typeof pivot === 'object') {
+            this._pivot = [Number(pivot.x) || 0, Number(pivot.y) || 0];
+        } else {
+            this._pivot = [0, 0];
         }
     }
 

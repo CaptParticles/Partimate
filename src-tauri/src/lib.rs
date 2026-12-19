@@ -2,7 +2,7 @@ fn save_plugin<R: tauri::Runtime>() -> tauri::plugin::TauriPlugin<R> {
   tauri::plugin::Builder::new("save")
     .setup(|_app, api| {
       #[cfg(target_os = "android")]
-      api.register_android_plugin("com.candlestickers.dev", "SavePlugin")?;
+      api.register_android_plugin("com.partimate.dev", "SavePlugin")?;
       Ok(())
     })
     .build()

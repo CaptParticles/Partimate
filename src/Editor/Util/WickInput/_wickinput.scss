@@ -55,6 +55,8 @@ $numeric-input-background: $editor-text-input-background;
   height: 100%;
   border-radius: $interface-input-roundness;
   margin-top: auto;
+  // PARTIMATE 2025: unstyled range inputs fell back to the browser's blue accent.
+  accent-color: $partimate-red;
 }
 
 .wick-checkbox {
@@ -144,7 +146,7 @@ $numeric-input-background: $editor-text-input-background;
 }
 
 .Dropdown-option.is-selected {
-  background-color: #29F1A3!important;
+  background-color: #FFB3B6!important;
   color: #1D1921 !important; 
 }
 

@@ -224,11 +224,46 @@ Wick.View.Project = class extends Wick.View {
     resize() {
         if (!this.canvasContainer) return;
 
+        // Image sequence / video export pins an exact pixel size so frames are
+        // never rounded to the container's CSS size (which breaks odd-size
+        // dimensions such as 720x480 when devicePixelRatio is not 1).
+        if (this._lockedRenderSize) {
+            return;
+        }
+
         var containerWidth = this.canvasContainer.offsetWidth;
         var containerHeight = this.canvasContainer.offsetHeight;
 
         this.paper.view.viewSize.width = containerWidth;
         this.paper.view.viewSize.height = containerHeight;
+    }
+
+    /**
+     * Pin the canvas to an exact pixel size, ignoring the container's CSS size.
+     * Pass null to release the pin and return to normal container sizing.
+     * @param {number|null} width - exact width in pixels, or null to release.
+     * @param {number|null} height - exact height in pixels, or null to release.
+     */
+    lockRenderSize(width, height) {
+        if (width === null || height === null) {
+            this._lockedRenderSize = null;
+            return;
+        }
+
+        this._lockedRenderSize = { width: width, height: height };
+
+        var paperView = this.paper ? this.paper.view : null;
+        if (paperView) {
+            // Drive paper through its public viewSize/pixelRatio so its internal
+            // transform matrix stays consistent. paper reads pixelRatio from the
+            // element, so setting viewSize first may reset it; pixelRatio is
+            // forced back to 1 afterwards and the backing store size asserted,
+            // which makes viewSize pixels equal real output pixels.
+            paperView.viewSize = new this.paper.Size(width, height);
+            paperView._pixelRatio = 1;
+            paperView.element.width = width;
+            paperView.element.height = height;
+        }
     }
 
     /**

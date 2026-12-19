@@ -61,7 +61,7 @@ async fn render_video_ffmpeg(
     name: String,
 ) -> Result<(), String> {
 
-    let temp_dir = std::env::temp_dir().join("candlestick_render");
+    let temp_dir = std::env::temp_dir().join("partimate_render");
     let _ = fs::remove_dir_all(&temp_dir);
     fs::create_dir_all(&temp_dir).map_err(|e| e.to_string())?;
 

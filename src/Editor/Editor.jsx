@@ -177,6 +177,7 @@ class Editor extends EditorCore {
             showLayersCanvasActions: false,
             showAlignmentCanvasActions: false,
             showBrushModes: false,
+            showCursorTransformModes: false,
             showCodeErrors: false,
             codeError: null,
             popoutOutlinerSize: 250,
@@ -298,7 +299,7 @@ class Editor extends EditorCore {
     }
 
     UNSAFE_componentWillMount = () => {
-        document.title = `Candlestick ${this.editorVersion}`;
+        document.title = `Partimate ${this.editorVersion}`;
         // Initialize "live" engine state
         this.project = new window.Wick.Project();
         this.attachErrorHandlers();
@@ -822,6 +823,21 @@ class Editor extends EditorCore {
     }
 
     /**
+     * Opens and closes the cursor transform modes popover.
+     * Restored from the original Partimate transform modes.
+     * @param {boolean} state - Optional. True will open the menu, false will close.
+     */
+    toggleCursorTransformModes = (state) => {
+        if (state === undefined || (typeof state !== "boolean")) {
+            state = !this.state.showCursorTransformModes;
+        }
+        this.setState({
+            showBrushModes: false,
+            showCursorTransformModes: state
+        });
+    }
+
+    /**
      * Show code errors in the code editor by popping it up.
      * @param  {object[]} errors Array of error objects.
      */
@@ -1181,11 +1197,13 @@ class Editor extends EditorCore {
                                                 showLayersCanvasActions={this.state.showLayersCanvasActions}
                                                 showAlignmentCanvasActions={this.state.showAlignmentCanvasActions}
                                                 showBrushModes={this.state.showBrushModes}
+                                                showCursorTransformModes={this.state.showCursorTransformModes}
                                                 toggleCanvasActions={this.toggleCanvasActions}
                                                 toggleBooleanCanvasActions={this.toggleBooleanCanvasActions}
                                                 toggleLayersCanvasActions={this.toggleLayersCanvasActions}
                                                 toggleAlignmentCanvasActions={this.toggleAlignmentCanvasActions}
                                                 toggleBrushModes={this.toggleBrushModes}
+                                                toggleCursorTransformModes={this.toggleCursorTransformModes}
                                                 colorPickerType={this.state.colorPickerType}
                                                 changeColorPickerType={this.changeColorPickerType}
                                                 updateLastColors={this.updateLastColors}
@@ -1302,6 +1320,7 @@ class Editor extends EditorCore {
                                                             getAllSoundAssets={this.getAllSoundAssets}
                                                             getAllSelectionAttributes={this.getAllSelectionAttributes}
                                                             setSelectionAttribute={this.setSelectionAttribute}
+                                                            boilSelection={this.boilSelection}
                                                             editorActions={this.actionMapInterface.editorActions}
                                                             selectionIsScriptable={this.selectionIsScriptable}
                                                             script={this.getSelectedObjectScript()}
@@ -1368,6 +1387,7 @@ class Editor extends EditorCore {
                                                         getAllSoundAssets={this.getAllSoundAssets}
                                                         getAllSelectionAttributes={this.getAllSelectionAttributes}
                                                         setSelectionAttribute={this.setSelectionAttribute}
+                                                        boilSelection={this.boilSelection}
                                                         editorActions={this.actionMapInterface.editorActions}
                                                         selectionIsScriptable={this.selectionIsScriptable}
                                                         script={this.getSelectedObjectScript()}
