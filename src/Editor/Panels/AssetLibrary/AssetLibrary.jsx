@@ -44,6 +44,10 @@ class AssetLibrary extends Component {
     this.props.openModal('BuiltinLibrary');
   }
 
+  openAudioRecorder = () => {
+    this.props.openModal('AudioRecorder');
+  }
+
   updateFilter = (text) => {
     this.setState({
       filterText: text,
@@ -114,6 +118,15 @@ class AssetLibrary extends Component {
             id="button-asset-upload"
             icon="upload"
             tooltip="Upload Assets" />
+        </div>
+        <div className="btn-asset-record">
+          <ActionButton
+            color="upload"
+            action={this.openAudioRecorder}
+            id="button-asset-record"
+            icon="record"
+            buttonProps={{ 'aria-label': 'Record Audio' }}
+            tooltip="Record Audio" />
         </div>
       </div>
     )

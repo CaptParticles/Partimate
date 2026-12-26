@@ -26,7 +26,13 @@ Wick.SoundAsset = class extends Wick.FileAsset {
         let mp3Types = ['audio/mp3', 'audio/mpeg3', 'audio/x-mpeg-3', 'audio/mpeg', 'video/mpeg', 'video/x-mpeg']
         let oggTypes = ['audio/ogg', 'video/ogg', 'application/ogg']
         let wavTypes = ['audio/wave', 'audio/wav', 'audio/x-wav', 'audio/x-pn-wav']
-        return mp3Types.concat(oggTypes).concat(wavTypes);
+        // Browsers record AAC-in-MP4 on Safari/iOS (MediaRecorder -> audio/mp4) and
+        // WebM/Opus on Chrome/Firefox/Android. Recordings produced by Partimate's
+        // built-in microphone recorder must be importable as SoundAssets.
+        let mp4Types = ['audio/mp4', 'audio/x-m4a', 'audio/m4a']
+        let webmTypes = ['audio/webm', 'video/webm']
+        let cafTypes = ['audio/x-caf']
+        return mp3Types.concat(oggTypes).concat(wavTypes).concat(mp4Types).concat(webmTypes).concat(cafTypes);
     }
 
     /**
@@ -34,7 +40,7 @@ Wick.SoundAsset = class extends Wick.FileAsset {
      * @returns {string[]} Array of strings representing valid
      */
     static getValidExtensions() {
-        return ['.mp3', '.ogg', '.wav'];
+        return ['.mp3', '.ogg', '.wav', '.m4a', '.webm', '.caf'];
     }
 
     /**

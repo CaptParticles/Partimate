@@ -87,7 +87,7 @@ export default function ActionButton (props) {
 
   return (
       <WickInput
-        buttonProps={props.buttonProps}
+        buttonProps={{ id: props.id, ...(props.buttonProps || {}) }}
         tooltip={getTooltip()}
         tooltipID={tooltipID}
         tooltipPlace={props.tooltipPlace}

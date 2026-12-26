@@ -2014,6 +2014,35 @@ class EditorCore extends Component {
     }
 
     /**
+     * Returns every asset currently in the project. Used by the audio recorder to pick a
+     * unique default name ("Recording 1", "Recording 2", ...).
+     * @returns {Wick.Asset[]}
+     */
+    getExistingAssets = () => {
+        if (!this.project) return [];
+        return this.project.getAssets();
+    }
+
+    /**
+     * Called by the audio recorder once a finished recording has been imported into the
+     * project through the regular importFileAsAsset pipeline.
+     * @param {Wick.SoundAsset} asset
+     */
+    onAudioRecordingImported = (asset) => {
+        if (!asset) return;
+        // Select the new recording so its preview is immediately visible in the inspector.
+        if (this.clearSelection) this.clearSelection();
+        if (this.selectObjects) this.selectObjects([asset]);
+    }
+
+    /**
+     * Called by the audio recorder when importing a finished recording failed.
+     */
+    onAudioRecordingImportFailed = () => {
+        if (this.toast) this.toast('Could not add the recording to the Asset Library.', 'error');
+    }
+
+    /**
      * Toggles the preview play between on and off states.
      */
     togglePreviewPlaying = () => {

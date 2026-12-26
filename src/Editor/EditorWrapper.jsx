@@ -113,6 +113,9 @@ export default function EditorWrapper(props) {
                     deleteLocalWickFile={props.editor.deleteLocalWickFile}
                     reloadSavedWickFiles={props.editor.reloadSavedWickFiles}
                     openWarningModal={props.editor.openWarningModal}
+                    getExistingAssets={props.editor.getExistingAssets}
+                    onAudioRecordingImported={props.editor.onAudioRecordingImported}
+                    onAudioRecordingImportFailed={props.editor.onAudioRecordingImportFailed}
                 />
                 {props.children}
             </div>

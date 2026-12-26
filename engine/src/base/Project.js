@@ -738,11 +738,11 @@ orderDynamicFrames() {
         let clipTypes = Wick.ClipAsset.getValidMIMETypes();
         let svgTypes = Wick.SVGAsset.getValidMIMETypes();
 
-        let imageExtensions = Wick.ImageAsset.getValidExtensions();
-        let soundExtensions = Wick.SoundAsset.getValidExtensions();
-        let fontExtensions = Wick.FontAsset.getValidExtensions();
-        let clipExtensions = Wick.ClipAsset.getValidExtensions();
-        let svgExtensions = Wick.SVGAsset.getValidExtensions();
+        let imageExtensions = Wick.ImageAsset.getValidExtensions().map(e => e.toLowerCase());
+        let soundExtensions = Wick.SoundAsset.getValidExtensions().map(e => e.toLowerCase());
+        let fontExtensions = Wick.FontAsset.getValidExtensions().map(e => e.toLowerCase());
+        let clipExtensions = Wick.ClipAsset.getValidExtensions().map(e => e.toLowerCase());
+        let svgExtensions = Wick.SVGAsset.getValidExtensions().map(e => e.toLowerCase());
 
         // Fix missing mimetype for wickobj files
         var type = file.type;
@@ -754,22 +754,25 @@ orderDynamicFrames() {
         var extension = "";
         
         if (file.name) {
-            extension = file.name.split('.').pop();
+            extension = '.' + file.name.split('.').pop().toLowerCase();
         } else if (file.file && typeof file.file === 'string') {
-            extension = file.file.split('.').pop();
+            extension = '.' + file.file.split('.').pop().toLowerCase();
         }
 
         let asset = undefined;
-        if (imageTypes.indexOf(type) !== -1 || imageExtensions.indexOf(extension) !== -1) {
+        if (imageTypes.indexOf(type) !== -1 || (extension && imageExtensions.indexOf(extension) !== -1)) {
             asset = new Wick.ImageAsset();
-        } else if (soundTypes.indexOf(type) !== -1 || soundExtensions.indexOf(extension) !== -1) {
+        } else if (soundTypes.indexOf(type) !== -1 || (extension && soundExtensions.indexOf(extension) !== -1)) {
             asset = new Wick.SoundAsset();
-        } else if (fontTypes.indexOf(type) !== -1 || fontExtensions.indexOf(extension) !== -1) {
+        } else if (fontTypes.indexOf(type) !== -1 || (extension && fontExtensions.indexOf(extension) !== -1)) {
             asset = new Wick.FontAsset();
-        } else if (clipTypes.indexOf(type) !== -1 || clipExtensions.indexOf(extension) !== -1) {
+        } else if (clipTypes.indexOf(type) !== -1 || (extension && clipExtensions.indexOf(extension) !== -1)) {
             asset = new Wick.ClipAsset();
-        } else if (svgTypes.indexOf(type) !== -1 || svgExtensions.indexOf(extension) !== -1) {
+        } else if (svgTypes.indexOf(type) !== -1 || (extension && svgExtensions.indexOf(extension) !== -1)) {
             asset = new Wick.SVGAsset();
+        } else if (/^audio\//.test(type || '')) {
+            // Any browser-recorded audio MIME type (e.g. audio/webm from MediaRecorder) is a sound asset.
+            asset = new Wick.SoundAsset();
         }
 
         if (asset === undefined) {

@@ -167,6 +167,10 @@ import iconWarningDelete from 'resources/interface-images/warning_delete.svg';
 import iconOutliner from 'resources/interface/gnurl.svg';
 import iconPlay from 'resources/interface/play.svg';
 import iconPause from 'resources/interface/pause.svg';
+import iconRecord from 'resources/asset-library-icons/record.svg';
+import iconMicRed from 'resources/interface/mic-red.svg';
+import iconMicGray from 'resources/interface/mic-gray.svg';
+import iconResume from 'resources/interface/resume.svg';
 import iconLoad from 'resources/interface/load.svg';
 import iconLoadWhite from 'resources/interface/load-white.svg';
 import iconDeleteBlack from 'resources/interface/delete.svg';
@@ -336,6 +340,11 @@ const icons = {
   "outliner": iconOutliner,
   "play": iconPlay,
   "pause": iconPause,
+  "record": iconRecord,
+  "mic": iconRecord,
+  "mic-red": iconMicRed,
+  "mic-gray": iconMicGray,
+  "resume": iconResume,
   "load": iconLoad,
   "load-white": iconLoadWhite,
   "delete-black": iconDeleteBlack,

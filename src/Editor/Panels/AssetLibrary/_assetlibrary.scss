@@ -47,18 +47,28 @@ $filter-height: 40px;
   font-size: 20px;
   display: inline-flex;
   align-items: center;
-  width: 200px;
+  flex: 1 1 auto;
+  min-width: 0;
+  white-space: nowrap;
 }
 
 .btn-asset-builtin {
   width: $upload-button-height;
   height: $upload-button-height;
+  flex-shrink: 0;
 }
 
 .btn-asset-upload {
   width: $upload-button-height;
   height: $upload-button-height;
   margin-right: 5px;
+  flex-shrink: 0;
+}
+
+.btn-asset-record {
+  width: $upload-button-height;
+  height: $upload-button-height;
+  flex-shrink: 0;
 }
 
 .asset-library-body {

@@ -45,6 +45,11 @@ $filter-height: 40px;
   display: flex;
   flex-direction: column;
   justify-content: flex-start;
+  // The action buttons (Built-in, Upload, Record) can exceed the panel height on short
+  // phone screens; allow the column to scroll so every action stays reachable.
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  padding-bottom: 6px;
 }
 
 .mobile-asset-library-filter {
@@ -84,6 +89,38 @@ $filter-height: 40px;
 .mobile-btn-asset-upload {
   width: 100%;
   height: $upload-button-height;
+  margin-bottom: 5px;
+}
+
+.mobile-btn-asset-record {
+  width: 100%;
+  height: $upload-button-height;
+}
+
+// On short screens, tighten the action column so Built-in, Upload and Record fit without
+// scrolling (e.g. 390x700 phones).
+@media (max-height: 760px) {
+  .mobile-asset-library-filter {
+    height: 34px;
+    max-height: 34px;
+    margin-bottom: 6px;
+  }
+  .mobile-btn-asset-builtin,
+  .mobile-btn-asset-upload,
+  .mobile-btn-asset-record {
+    height: 30px;
+    margin-bottom: 4px;
+  }
+  .mobile-btn-asset-record {
+    margin-bottom: 0;
+  }
+}
+
+// The record icon is a light (#CCCCCC) glyph; darken it so it reads on the light
+// "inspector" action button background, matching the upload/add icons next to it.
+.mobile-asset-library-icon.mobile-record-icon {
+  filter: brightness(0) invert(0);
+  -webkit-filter: brightness(0) invert(0);
 }
 
 .mobile-asset-library-right-container {

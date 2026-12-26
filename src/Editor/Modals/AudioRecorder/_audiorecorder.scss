@@ -1,0 +1,465 @@
+/*
+ * Partimate built-in microphone recorder — styles.
+ * Matches the editor modal conventions (WickModal, GeneralWarning) and the Partimate
+ * brand palette from Editor/_wickbrand.scss.
+ */
+
+@import 'Editor/_wickbrand.scss';
+
+.audio-recorder-overlay {
+  z-index: 1000;
+}
+
+.audio-recorder-modal {
+  width: 340px;
+  max-width: calc(100vw - 24px);
+  max-height: calc(100vh - 24px);
+  overflow: visible;
+  padding: 0;
+  background-color: $editor-modal-gray;
+  border-radius: 8px;
+  outline: none;
+  box-shadow: 2px 2px 12px rgba(0, 0, 0, 0.45);
+  font-family: 'Nunito Sans', sans-serif;
+  color: $editor-modal-text-white;
+}
+
+.audio-recorder {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  padding: 14px 18px 20px 18px;
+  box-sizing: border-box;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+.audio-recorder-header {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: 28px;
+  margin-bottom: 4px;
+}
+
+.audio-recorder-title {
+  position: absolute;
+  left: 0;
+  right: 0;
+  text-align: center;
+  font-size: 17px;
+  font-weight: bold;
+  color: $editor-modal-text-gray;
+  pointer-events: none;
+}
+
+.audio-recorder-close-button {
+  width: 26px;
+  height: 26px;
+  padding: 4px;
+  background-color: $editor-modal-gray-secondary;
+  border: none;
+  border-radius: 4px;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: background-color 0.15s ease;
+  z-index: 1;
+  touch-action: manipulation;
+}
+
+.audio-recorder-close-button img {
+  width: 16px;
+  height: 16px;
+}
+
+.audio-recorder-close-button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+body.hasHover .audio-recorder-close-button:hover {
+  background-color: $partimate-red;
+}
+
+.audio-recorder-close-button:active {
+  background-color: $partimate-red-dark;
+}
+
+.audio-recorder-close-button:focus-visible,
+.audio-recorder-record-button:focus-visible,
+.audio-recorder-button:focus-visible {
+  outline: 2px solid $focus-orange;
+  outline-offset: 2px;
+}
+
+.audio-recorder-header-spacer {
+  width: 26px;
+  height: 26px;
+}
+
+.audio-recorder-body {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  width: 100%;
+}
+
+/* Timer row: mic indicator + timer */
+.audio-recorder-timer-row {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin-top: 10px;
+  gap: 8px;
+  height: 36px;
+}
+
+.audio-recorder-mic-indicator {
+  width: 24px;
+  height: 24px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  opacity: 0.9;
+  transition: opacity 0.2s ease, transform 0.2s ease;
+}
+
+.audio-recorder-mic-indicator .img-tool-icon {
+  width: 100%;
+  height: 100%;
+}
+
+.audio-recorder-mic-recording {
+  animation: audio-recorder-mic-pulse 1.2s ease-in-out infinite;
+}
+
+.audio-recorder-mic-paused {
+  opacity: 0.55;
+}
+
+@keyframes audio-recorder-mic-pulse {
+  0%, 100% { transform: scale(1); opacity: 1; }
+  50% { transform: scale(1.15); opacity: 0.75; }
+}
+
+.audio-recorder-timer {
+  font-size: 32px;
+  font-weight: 800;
+  line-height: 36px;
+  letter-spacing: 1px;
+  color: #FFFFFF;
+  font-variant-numeric: tabular-nums;
+  min-width: 104px;
+  text-align: center;
+}
+
+.audio-recorder-state-paused .audio-recorder-timer {
+  color: #D9D9D9;
+}
+
+.audio-recorder-live-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background-color: $editor-modal-gray-secondary;
+  transition: background-color 0.2s ease;
+}
+
+.audio-recorder-live-dot.is-recording {
+  background-color: $partimate-red-light;
+  animation: audio-recorder-dot-blink 1s ease-in-out infinite;
+}
+
+@keyframes audio-recorder-dot-blink {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.25; }
+}
+
+/* Big circular record / pause / resume button */
+.audio-recorder-record-row {
+  margin-top: 14px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.audio-recorder-record-button {
+  width: 88px;
+  height: 88px;
+  border-radius: 50%;
+  border: none;
+  padding: 0;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background-color: $partimate-red;
+  box-shadow: 0 0 0 5px rgba(215, 25, 32, 0.22);
+  transition: transform 0.12s ease, background-color 0.2s ease, box-shadow 0.2s ease;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.audio-recorder-record-button:disabled {
+  cursor: default;
+  opacity: 0.55;
+}
+
+body.hasHover .audio-recorder-record-button:not(:disabled):hover {
+  background-color: $partimate-red-light;
+  transform: scale(1.04);
+}
+
+.audio-recorder-record-button:not(:disabled):active {
+  transform: scale(0.96);
+  background-color: $partimate-red-dark;
+}
+
+.audio-recorder-record-button-icon {
+  width: 38px;
+  height: 38px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.audio-recorder-record-button-icon .img-tool-icon {
+  width: 100%;
+  height: 100%;
+}
+
+.audio-recorder-record-idle .audio-recorder-record-button-icon .img-tool-icon,
+.audio-recorder-record-recording .audio-recorder-record-button-icon .img-tool-icon,
+.audio-recorder-record-finished .audio-recorder-record-button-icon .img-tool-icon,
+.audio-recorder-record-paused .audio-recorder-record-button-icon .img-tool-icon {
+  filter: brightness(0) invert(1);
+  -webkit-filter: brightness(0) invert(1);
+}
+
+.audio-recorder-record-recording {
+  background-color: $partimate-red-dark;
+  box-shadow: 0 0 0 5px rgba(215, 25, 32, 0.35), 0 0 0 10px rgba(215, 25, 32, 0.12);
+  animation: audio-recorder-record-pulse 1.3s ease-in-out infinite;
+}
+
+@keyframes audio-recorder-record-pulse {
+  0%, 100% { box-shadow: 0 0 0 5px rgba(215, 25, 32, 0.35), 0 0 0 10px rgba(215, 25, 32, 0.12); }
+  50% { box-shadow: 0 0 0 7px rgba(215, 25, 32, 0.45), 0 0 0 14px rgba(215, 25, 32, 0.08); }
+}
+
+.audio-recorder-record-button.audio-recorder-record-paused {
+  background-color: $wick-gray;
+  box-shadow: 0 0 0 5px rgba(255, 255, 255, 0.12);
+  animation: none;
+}
+
+// Keep the paused control neutral even while the pointer still hovers it after pausing
+// (the generic record-button hover rule would otherwise turn it red again).
+body.hasHover .audio-recorder-record-button.audio-recorder-record-paused:not(:disabled):hover,
+body.hasHover .audio-recorder-record-button.audio-recorder-record-paused:not(:disabled):active {
+  background-color: $wick-gray-light;
+  transform: scale(1);
+}
+
+.audio-recorder-record-starting {
+  background-color: $partimate-red-dark;
+  animation: audio-recorder-start-blink 0.9s ease-in-out infinite;
+}
+
+@keyframes audio-recorder-start-blink {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.55; }
+}
+
+.audio-recorder-record-finished {
+  background-color: $partimate-red-dark;
+}
+
+/* Primary label under the record button */
+.audio-recorder-primary-label {
+  margin-top: 10px;
+  font-size: 13px;
+  font-weight: 800;
+  letter-spacing: 1.5px;
+  color: $editor-modal-text-dark;
+  height: 18px;
+  text-align: center;
+}
+
+.audio-recorder-state-recording .audio-recorder-primary-label {
+  color: $partimate-red-light;
+}
+
+.audio-recorder-state-finished .audio-recorder-primary-label {
+  color: $wick-green;
+}
+
+/* Status indicator */
+.audio-recorder-status {
+  margin-top: 8px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 20px;
+  font-size: 13px;
+  text-align: center;
+  color: $editor-modal-text-gray;
+  padding: 0 4px;
+}
+
+.audio-recorder-status.error {
+  color: #FFB0A8;
+}
+
+.audio-recorder-status.info {
+  color: #FFD37A;
+}
+
+.audio-recorder-status-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background-color: $editor-modal-text-dark;
+  flex-shrink: 0;
+}
+
+.audio-recorder-status-dot.is-recording {
+  background-color: $partimate-red-light;
+  animation: audio-recorder-dot-blink 1s ease-in-out infinite;
+}
+
+.audio-recorder-status-dot.is-paused {
+  background-color: $wick-yellow;
+}
+
+.audio-recorder-status-dot.is-done {
+  background-color: $wick-green;
+}
+
+.audio-recorder-hint {
+  margin-top: 8px;
+  font-size: 11px;
+  line-height: 15px;
+  color: #B8B8B8;
+  text-align: center;
+  padding: 0 6px;
+}
+
+/* Footer: Cancel | OK */
+.audio-recorder-footer {
+  margin-top: 16px;
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+}
+
+.audio-recorder-footer-button {
+  width: 42%;
+  height: 38px;
+}
+
+.audio-recorder-button {
+  width: 100%;
+  height: 100%;
+  border: none;
+  border-radius: 4px;
+  font-size: 14px;
+  font-weight: bold;
+  letter-spacing: 0.5px;
+  cursor: pointer;
+  transition: background-color 0.15s ease, opacity 0.15s ease;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.audio-recorder-button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.audio-recorder-button-cancel {
+  background-color: $wick-gray;
+  color: #FFFFFF;
+}
+
+body.hasHover .audio-recorder-button-cancel:not(:disabled):hover {
+  background-color: $wick-gray-light;
+}
+
+.audio-recorder-button-cancel:not(:disabled):active {
+  background-color: $wick-gray-dark;
+}
+
+.audio-recorder-button-ok {
+  background-color: $wick-green;
+  color: $wick-green-text;
+}
+
+body.hasHover .audio-recorder-button-ok:not(:disabled):hover {
+  background-color: $wick-green-light;
+}
+
+.audio-recorder-button-ok:not(:disabled):active {
+  background-color: $wick-green-dark;
+}
+
+/* Responsive: very small screens / landscape phones */
+@media (max-width: 400px), (max-height: 480px) {
+  .audio-recorder-modal {
+    width: 300px;
+  }
+  .audio-recorder {
+    padding: 10px 14px 14px 14px;
+  }
+  .audio-recorder-timer {
+    font-size: 26px;
+    line-height: 30px;
+    min-width: 88px;
+  }
+  .audio-recorder-record-button {
+    width: 72px;
+    height: 72px;
+  }
+  .audio-recorder-record-button-icon {
+    width: 30px;
+    height: 30px;
+  }
+  .audio-recorder-record-row {
+    margin-top: 8px;
+  }
+  .audio-recorder-footer {
+    margin-top: 10px;
+  }
+  .audio-recorder-footer-button {
+    height: 40px;
+  }
+}
+
+/* Accessibility helper */
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .audio-recorder-record-recording,
+  .audio-recorder-mic-recording,
+  .audio-recorder-live-dot.is-recording,
+  .audio-recorder-status-dot.is-recording,
+  .audio-recorder-record-starting {
+    animation: none;
+  }
+}
