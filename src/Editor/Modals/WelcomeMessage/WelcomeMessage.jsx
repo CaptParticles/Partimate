@@ -93,7 +93,7 @@ class WelcomeModal extends Component {
                     </div>
                 </div>
                 <div className="welcome-modal-mobile-content">
-                    <div className="welcome-modal-title small-modal">Partimate</div>
+                    <div className="welcome-modal-title small-modal">Welcome To Partimate!</div>
                     <div className="welcome-modal-subtitle small-modal">Partimate 1.2 Beta has:</div>
                     {this.renderUpdates("small-modal")}
                     {/* {this.renderPatreonSupporters()} */}
