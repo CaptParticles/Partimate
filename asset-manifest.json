@@ -1,7 +1,7 @@
 {
   "files": {
-    "main.css": "/Partimate/static/css/main.59c537ab.css",
-    "main.js": "/Partimate/static/js/main.6583efe9.js",
+    "main.css": "/Partimate/static/css/main.0d66165c.css",
+    "main.js": "/Partimate/static/js/main.e6c15aaf.js",
     "static/media/partimate_welcome.png": "/Partimate/static/media/partimate_welcome.db8782607eae606c290b.png",
     "static/media/search.svg": "/Partimate/static/media/search.af8adee9f9abdfdb6633e4aff792f58d.svg",
     "static/media/layersDropdown.png": "/Partimate/static/media/layersDropdown.2e1ace034119a56320ac.png",
@@ -170,6 +170,9 @@
     "static/media/font-icon-active.svg": "/Partimate/static/media/font-icon-active.2743a446fe773659e799f0650297c33a.svg",
     "static/media/clip-dark.svg": "/Partimate/static/media/clip-dark.820e1ccdf21c14910f5e63ee915f521c.svg",
     "static/media/clip.svg": "/Partimate/static/media/clip.ae65f59575b39f61c4c86459ab280224.svg",
+    "static/media/mic-gray.svg": "/Partimate/static/media/mic-gray.0112e46568e5a8f37a409241dd6004f0.svg",
+    "static/media/mic-red.svg": "/Partimate/static/media/mic-red.d4327a157a4fcb7a2153b04496087897.svg",
+    "static/media/record.svg": "/Partimate/static/media/record.963089425c7cec8c153742a61020085d.svg",
     "static/media/frame.svg": "/Partimate/static/media/frame.a2f52956fdd02952a8a0bd178581f91c.svg",
     "static/media/github-heart.svg": "/Partimate/static/media/github-heart.367ad80812f66d2a379520a136ca1829.svg",
     "static/media/white-heart.svg": "/Partimate/static/media/white-heart.a7488de9bcba4c2a5cf3be96e18661df.svg",
@@ -177,10 +180,11 @@
     "static/media/dropdown.svg": "/Partimate/static/media/dropdown.7a000a457bd3248c018faa7ad34e86cd.svg",
     "static/media/timeline-icon-active.svg": "/Partimate/static/media/timeline-icon-active.6b3d3cba3558e710fe551bd802573eea.svg",
     "static/media/timeline-icon.svg": "/Partimate/static/media/timeline-icon.73ec800be0a9cb35bc209f4230fc0878.svg",
-    "static/media/empty_dropdown.svg": "/Partimate/static/media/empty_dropdown.d22f2e7ff30a91d47ed5a4bb0b7ffe2b.svg"
+    "static/media/empty_dropdown.svg": "/Partimate/static/media/empty_dropdown.d22f2e7ff30a91d47ed5a4bb0b7ffe2b.svg",
+    "static/media/resume.svg": "/Partimate/static/media/resume.329c7851d92c1da9c26b24360d8f08da.svg"
   },
   "entrypoints": [
-    "static/css/main.59c537ab.css",
-    "static/js/main.6583efe9.js"
+    "static/css/main.0d66165c.css",
+    "static/js/main.e6c15aaf.js"
   ]
 }
