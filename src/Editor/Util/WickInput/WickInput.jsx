@@ -204,7 +204,7 @@ class WickInput extends Component {
       <Select
         inputId={this.props.id}
         onChange={this.props.onChange}
-        defaultValue={value}
+        value={value}
         options={this.props.options}
         className={classNames("wick-input-select", this.props.className)}
         classNamePrefix={'wick-input-select'}

@@ -45,6 +45,11 @@ $inspector-transition-duration: 0.2s;
   height: calc(100% - #{$inspector-title-height});
   width: 100%;
   overflow: hidden;
+  // Keep the content width stable when the hover scrollbar toggles. The
+  // Animation menu is portalled outside this element, so moving the pointer
+  // into it ends :hover and would otherwise resize the select control while
+  // react-select's MenuPortal ResizeObserver is updating the menu.
+  scrollbar-gutter: stable;
 }
 
 .inspector-body:hover {

@@ -31,6 +31,7 @@ import InspectorDualNumericInput from './InspectorRow/InspectorRowTypes/Inspecto
 import InspectorSelector from './InspectorRow/InspectorRowTypes/InspectorSelector';
 import InspectorColorNumericInput from './InspectorRow/InspectorRowTypes/InspectorColorNumericInput';
 import InspectorActionButton from './InspectorActionButton/InspectorActionButton';
+import InspectorFramePicker from './InspectorFramePicker/InspectorFramePicker';
 import ActionButton from 'Editor/Util/ActionButton/ActionButton';
 import InspectorImagePreview from './InspectorPreview/InspectorPreviewTypes/InspectorImagePreview';
 import InspectorSoundPreview from './InspectorPreview/InspectorPreviewTypes/InspectorSoundPreview';
@@ -937,7 +938,17 @@ class Inspector extends Component {
    * Renders the inspector view for all properties of a clip selection.
    */
   renderClip = () => {
-    return ( this.renderGroupContent() );
+    return (
+      <div className="inspector-content">
+        <InspectorFramePicker
+          project={this.props.project}
+          isSingleFrame={this.getSelectionAttribute('animationType') === "single"}
+          getActive={() => this.getSelectionAttribute('singleFrameNumber')}
+          onChange={(val) => this.setSelectionAttribute('singleFrameNumber', val)} />
+        {this.renderIdentifier()}
+        {this.renderSelectionTransformProperties()}
+      </div>
+    );
   }
 
   /**
