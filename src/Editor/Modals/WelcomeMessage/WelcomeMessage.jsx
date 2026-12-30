@@ -37,11 +37,9 @@ class WelcomeModal extends Component {
         // Version displayed on this welcome screen only. This is intentionally independent of
         // editorVersion (package/app version) so the welcome copy can be bumped without changing
         // package metadata.
-        this.welcomeVersion = "1.1";
+        this.welcomeVersion = "1.2 Beta";
         this.updates = [
-            "Multi-layer keyframes",
-            "Autoline Boil",
-            "Major Bug Fixes",
+            "Mic Recording",
         ]
 
         /*let t1 = ["Guy de Bree", "Dimp", "Hyun's Dojo"]
@@ -96,7 +94,7 @@ class WelcomeModal extends Component {
                 </div>
                 <div className="welcome-modal-mobile-content">
                     <div className="welcome-modal-title small-modal">Partimate</div>
-                    <div className="welcome-modal-subtitle small-modal">Partimate 1.1 has:</div>
+                    <div className="welcome-modal-subtitle small-modal">Partimate 1.2 Beta has:</div>
                     {this.renderUpdates("small-modal")}
                     {/* {this.renderPatreonSupporters()} */}
                     <div className="welcome-modal-youtube-link small-modal">{this.renderYoutubeLink()}</div>
@@ -125,7 +123,7 @@ class WelcomeModal extends Component {
                     </div>
                     <div id="welcome-message-container" className="modal-main-container">
                         <div id="welcome-modal-title" className="welcome-modal-item">Welcome To Partimate!</div>
-                        <div id="welcome-modal-subtitle" className="welcome-modal-item">Partimate 1.1 has:</div>
+                        <div id="welcome-modal-subtitle" className="welcome-modal-item">Partimate 1.2 Beta has:</div>
                         <div id="welcome-modal-message" className="welcome-modal-item">
                             {this.renderUpdates()}
                             {/* {this.renderPatreonSupporters("desktop-modal")} */}
