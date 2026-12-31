@@ -364,7 +364,10 @@ export function combineBlobs(parts, type) {
  * builds keep the microphone entry points hidden.
  */
 export function isAudioRecorderEnabled(env) {
-  const envObj = env || (typeof process !== 'undefined' && process.env ? process.env : {});
+  const envObj = env || {
+    PUBLIC_URL: process.env.PUBLIC_URL,
+    REACT_APP_ENABLE_AUDIO_RECORDER: process.env.REACT_APP_ENABLE_AUDIO_RECORDER,
+  };
   if (envObj.REACT_APP_ENABLE_AUDIO_RECORDER === 'true') return true;
   if (envObj.REACT_APP_ENABLE_AUDIO_RECORDER === 'false') return false;
   const publicUrl = envObj.PUBLIC_URL || '';
