@@ -35,6 +35,7 @@ import SavedProjects from '../SavedProjects/SavedProjects';
 import SimpleProjectSettings from '../SimpleProjectSettings/SimpleProjectSettings';
 import SupportUs from '../SupportUs/SupportUs';
 import AudioRecorderModal from '../AudioRecorder/AudioRecorderModal';
+import { isAudioRecorderEnabled } from '../AudioRecorder/audioRecorderCore';
 
 class ModalHandler extends Component {
   render() {
@@ -175,15 +176,17 @@ class ModalHandler extends Component {
           toggle={this.props.closeActiveModal}
           open={this.props.activeModalName === 'SupportUs'}
           />
-        <AudioRecorderModal
-          isMobile={isMobile}
-          open={this.props.activeModalName === 'AudioRecorder'}
-          toggle={this.props.closeActiveModal}
-          importFileAsAsset={this.props.importFileAsAsset}
-          getExistingAssets={this.props.getExistingAssets}
-          onImported={this.props.onAudioRecordingImported}
-          onImportFailed={this.props.onAudioRecordingImportFailed}
-          />
+        {isAudioRecorderEnabled() && (
+          <AudioRecorderModal
+            isMobile={isMobile}
+            open={this.props.activeModalName === 'AudioRecorder'}
+            toggle={this.props.closeActiveModal}
+            importFileAsAsset={this.props.importFileAsAsset}
+            getExistingAssets={this.props.getExistingAssets}
+            onImported={this.props.onAudioRecordingImported}
+            onImportFailed={this.props.onAudioRecordingImportFailed}
+            />
+        )}
       </div>
     );
   }

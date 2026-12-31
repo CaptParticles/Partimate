@@ -24,6 +24,7 @@ import Asset from './Asset/Asset';
 import ActionButton from 'Editor/Util/ActionButton/ActionButton';
 import WickInput from 'Editor/Util/WickInput/WickInput';
 import ToolIcon from 'Editor/Util/ToolIcon/ToolIcon';
+import { isAudioRecorderEnabled } from 'Editor/Modals/AudioRecorder/audioRecorderCore';
 
 import './_assetlibrary.scss';
 
@@ -119,15 +120,17 @@ class AssetLibrary extends Component {
             icon="upload"
             tooltip="Upload Assets" />
         </div>
-        <div className="btn-asset-record">
-          <ActionButton
-            color="upload"
-            action={this.openAudioRecorder}
-            id="button-asset-record"
-            icon="record"
-            buttonProps={{ 'aria-label': 'Record Audio' }}
-            tooltip="Record Audio" />
-        </div>
+        {isAudioRecorderEnabled() && (
+          <div className="btn-asset-record">
+            <ActionButton
+              color="upload"
+              action={this.openAudioRecorder}
+              id="button-asset-record"
+              icon="record"
+              buttonProps={{ 'aria-label': 'Record Audio' }}
+              tooltip="Record Audio" />
+          </div>
+        )}
       </div>
     )
   }

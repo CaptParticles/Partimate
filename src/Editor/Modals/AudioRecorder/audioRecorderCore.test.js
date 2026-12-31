@@ -18,6 +18,7 @@ import {
   encodeWav,
   concatFloat32Arrays,
   combineBlobs,
+  isAudioRecorderEnabled,
 } from './audioRecorderCore';
 
 describe('pickPreferredMimeType', () => {
@@ -397,5 +398,24 @@ describe('combineBlobs', () => {
     const combined = combineBlobs([], 'audio/webm');
     expect(combined.size).toBe(0);
     expect(combined.type).toBe('audio/webm');
+  });
+});
+
+describe('isAudioRecorderEnabled', () => {
+  test('is enabled on test deployments based on PUBLIC_URL', () => {
+    expect(isAudioRecorderEnabled({ PUBLIC_URL: '/Partimate/test/' })).toBe(true);
+    expect(isAudioRecorderEnabled({ PUBLIC_URL: '/test/' })).toBe(true);
+    expect(isAudioRecorderEnabled({ PUBLIC_URL: '/Partimate/test' })).toBe(true);
+  });
+
+  test('is disabled on production and default builds', () => {
+    expect(isAudioRecorderEnabled({ PUBLIC_URL: '/Partimate/' })).toBe(false);
+    expect(isAudioRecorderEnabled({ PUBLIC_URL: './' })).toBe(false);
+    expect(isAudioRecorderEnabled({})).toBe(false);
+  });
+
+  test('honors the explicit REACT_APP_ENABLE_AUDIO_RECORDER flag', () => {
+    expect(isAudioRecorderEnabled({ PUBLIC_URL: '/Partimate/', REACT_APP_ENABLE_AUDIO_RECORDER: 'true' })).toBe(true);
+    expect(isAudioRecorderEnabled({ PUBLIC_URL: '/Partimate/test/', REACT_APP_ENABLE_AUDIO_RECORDER: 'false' })).toBe(false);
   });
 });

@@ -357,3 +357,16 @@ export function combineBlobs(parts, type) {
     return new Blob(parts);
   }
 }
+
+/**
+ * Microphone recording is a beta feature that is only enabled on the test deployment
+ * (or when explicitly requested via REACT_APP_ENABLE_AUDIO_RECORDER=true). Production
+ * builds keep the microphone entry points hidden.
+ */
+export function isAudioRecorderEnabled(env) {
+  const envObj = env || (typeof process !== 'undefined' && process.env ? process.env : {});
+  if (envObj.REACT_APP_ENABLE_AUDIO_RECORDER === 'true') return true;
+  if (envObj.REACT_APP_ENABLE_AUDIO_RECORDER === 'false') return false;
+  const publicUrl = envObj.PUBLIC_URL || '';
+  return /(^|\/)test\/?$/.test(publicUrl);
+}

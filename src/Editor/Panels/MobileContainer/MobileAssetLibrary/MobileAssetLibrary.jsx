@@ -24,6 +24,7 @@ import Asset from './Asset/Asset';
 import ActionButton from 'Editor/Util/ActionButton/ActionButton';
 import WickInput from 'Editor/Util/WickInput/WickInput';
 import ToolIcon from 'Editor/Util/ToolIcon/ToolIcon';
+import { isAudioRecorderEnabled } from 'Editor/Modals/AudioRecorder/audioRecorderCore';
 
 import './_mobileassetlibrary.scss';
 
@@ -134,17 +135,19 @@ class MobileAssetLibrary extends Component {
             text="Upload"
             tooltip="Upload" />
         </div>
-        <div className="mobile-btn-asset-record">
-          <ActionButton
-            color="inspector"
-            action={this.openAudioRecorder}
-            id="button-asset-record"
-            icon="record"
-            buttonProps={{ 'aria-label': 'Record Audio' }}
-            iconClassName="mobile-asset-library-icon mobile-record-icon"
-            text="Record"
-            tooltip="Record Audio" />
-        </div>
+        {isAudioRecorderEnabled() && (
+          <div className="mobile-btn-asset-record">
+            <ActionButton
+              color="inspector"
+              action={this.openAudioRecorder}
+              id="button-asset-record"
+              icon="record"
+              buttonProps={{ 'aria-label': 'Record Audio' }}
+              iconClassName="mobile-asset-library-icon mobile-record-icon"
+              text="Record"
+              tooltip="Record Audio" />
+          </div>
+        )}
       </div>
     )
   }

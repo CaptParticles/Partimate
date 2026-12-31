@@ -7,6 +7,10 @@
  * and walks through the recorder UI: open, record, pause, resume, OK/import, preview,
  * a second recording, cancel, and microphone stream cleanup.
  *
+ * The build under test must have the recorder enabled (test deployments enable it
+ * automatically; for a local build use PUBLIC_URL=/Partimate/test/ or
+ * REACT_APP_ENABLE_AUDIO_RECORDER=true).
+ *
  * Requires: `npm install --no-save puppeteer-core` (or an existing puppeteer-core) and Chrome
  * (override the Chrome location with CHROME_PATH).
  * Usage: node scripts/browser-test-recorder.js
