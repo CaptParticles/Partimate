@@ -1,7 +1,7 @@
 {
   "files": {
     "main.css": "/Partimate/static/css/main.0d66165c.css",
-    "main.js": "/Partimate/static/js/main.e6c15aaf.js",
+    "main.js": "/Partimate/static/js/main.9773e6c3.js",
     "static/media/partimate_welcome.png": "/Partimate/static/media/partimate_welcome.db8782607eae606c290b.png",
     "static/media/search.svg": "/Partimate/static/media/search.af8adee9f9abdfdb6633e4aff792f58d.svg",
     "static/media/layersDropdown.png": "/Partimate/static/media/layersDropdown.2e1ace034119a56320ac.png",
@@ -17,6 +17,7 @@
     "static/media/layerTween.png": "/Partimate/static/media/layerTween.9db29809c8e11b4add2d.png",
     "static/media/alignBottom.png": "/Partimate/static/media/alignBottom.e07a7e620097276c5565.png",
     "static/media/brush-mode-outside.png": "/Partimate/static/media/brush-mode-outside.1a1a8cf1ac82b7f3c421.png",
+    "static/media/index.cjs": "/Partimate/static/media/index.3e943d53168baf95a868.cjs",
     "static/media/opacity-icon.svg": "/Partimate/static/media/opacity-icon.ccf139b107bc6fa557e5de0ad414e42a.svg",
     "static/media/symbol.svg": "/Partimate/static/media/symbol.923afd5abf480e736e3593e899a7a4e3.svg",
     "static/media/swatches.svg": "/Partimate/static/media/swatches.0837eda5970d335609304b7464d62897.svg",
@@ -185,6 +186,6 @@
   },
   "entrypoints": [
     "static/css/main.0d66165c.css",
-    "static/js/main.e6c15aaf.js"
+    "static/js/main.9773e6c3.js"
   ]
 }
